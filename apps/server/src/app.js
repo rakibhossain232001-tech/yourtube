@@ -6,7 +6,7 @@ import mongoose from 'mongoose';
 
 import { env } from './config/env.js';
 import { apiLimiter } from './middleware/rateLimit.js';
-import { authenticate } from './middleware/auth.js';
+import { authenticate, optionalAuthenticate } from './middleware/auth.js';
 import { requireTrustedContext } from './middleware/trustedContext.js';
 import { errorHandler, notFoundHandler } from './middleware/error.js';
 import { getPlans, razorpayWebhook } from './controllers/payment.controller.js';
@@ -69,8 +69,8 @@ app.use('/api/v1', apiLimiter);
 app.use('/api/v1/auth', authRoutes);
 
 app.use('/api/v1/users', authenticate, requireTrustedContext, userRoutes);
-app.use('/api/v1/videos', authenticate, requireTrustedContext, videoRoutes);
-app.use('/api/v1', authenticate, requireTrustedContext, commentRoutes);
+app.use('/api/v1/videos', videoRoutes);
+app.use('/api/v1', optionalAuthenticate, commentRoutes);
 app.use('/api/v1/downloads', authenticate, requireTrustedContext, downloadRoutes);
 app.use('/api/v1/payments', authenticate, requireTrustedContext, paymentRoutes);
 app.use('/api/v1/parties', authenticate, requireTrustedContext, partyRoutes);

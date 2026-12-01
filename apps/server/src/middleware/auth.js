@@ -4,10 +4,10 @@ import { verifyFirebaseToken } from '../config/firebase.js';
 import User from '../models/User.js';
 import { istDateKey, themeForIstLogin } from '../utils/time.js';
 
-export const authenticate = asyncHandler(async (req, _res, next) => {
+async function resolveUser(req) {
   const header = req.headers.authorization || '';
   const token = header.startsWith('Bearer ') ? header.slice(7).trim() : null;
-  if (!token) throw ApiError.unauthorized('Bearer Firebase ID token is required');
+  if (!token) return null;
 
   const decoded = await verifyFirebaseToken(token).catch(() => {
     throw ApiError.unauthorized('Invalid or expired Firebase ID token');
@@ -39,6 +39,17 @@ export const authenticate = asyncHandler(async (req, _res, next) => {
   req.firebaseUser = decoded;
   req.user = user;
   req.idToken = token;
+  return user;
+}
+
+export const authenticate = asyncHandler(async (req, _res, next) => {
+  const user = await resolveUser(req);
+  if (!user) throw ApiError.unauthorized('Bearer Firebase ID token is required');
+  next();
+});
+
+export const optionalAuthenticate = asyncHandler(async (req, _res, next) => {
+  await resolveUser(req);
   next();
 });
 

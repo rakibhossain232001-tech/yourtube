@@ -1,69 +1,185 @@
 'use client';
 
+import Link from 'next/link';
 import { useCallback, useEffect, useState } from 'react';
-import { useParams } from 'next/navigation';
+import { useParams, useRouter } from 'next/navigation';
 import { Comments } from '@/components/Comments';
 import { DownloadButton } from '@/components/DownloadButton';
 import { VideoPlayer } from '@/components/VideoPlayer';
 import { WatchParty } from '@/components/WatchParty';
 import { useApi, useAuth } from '@/components/AuthProvider';
+import { ApiClientError, apiFetch } from '@/lib/api';
 import { formatDuration, formatRelativeTime } from '@/lib/plans';
 import type { Video } from '@/lib/types';
 
 export default function WatchPage() {
   const params = useParams<{ id: string }>();
   const videoId = params.id;
+  const router = useRouter();
   const api = useApi();
-  const { firebaseUser } = useAuth();
+  const { firebaseUser, profile } = useAuth();
   const [video, setVideo] = useState<Video | null>(null);
-  const [nextVideo, setNextVideo] = useState<Video | null>(null);
+  const [related, setRelated] = useState<Video[]>([]);
   const [error, setError] = useState('');
+  const [ownerBusy, setOwnerBusy] = useState(false);
+  const [editMode, setEditMode] = useState(false);
+  const [editTitle, setEditTitle] = useState('');
+  const [editDescription, setEditDescription] = useState('');
+  const [editPlan, setEditPlan] = useState<Video['planRequired']>('free');
+  const [editDownloadable, setEditDownloadable] = useState(true);
 
   const load = useCallback(async () => {
-    if (!firebaseUser) return;
     try {
       const [videoData, feedData] = await Promise.all([
-        api<{ video: Video }>(`/videos/${videoId}`),
-        api<{ videos: Video[] }>('/videos?limit=20'),
+        apiFetch<{ video: Video }>(`/videos/${videoId}`),
+        apiFetch<{ videos: Video[] }>('/videos?limit=20'),
       ]);
       setVideo(videoData.video);
-      const index = feedData.videos.findIndex((item) => item.id === videoId);
-      setNextVideo(index >= 0 ? feedData.videos[index + 1] || null : null);
-      api(`/videos/${videoId}/view`, { method: 'POST' }).catch(() => undefined);
+      setEditTitle(videoData.video.title);
+      setEditDescription(videoData.video.description || '');
+      setEditPlan(videoData.video.planRequired);
+      setEditDownloadable(videoData.video.downloadable);
+      setRelated(feedData.videos.filter((item) => item.id !== videoId));
+      apiFetch(`/videos/${videoId}/view`, { method: 'POST' }).catch(() => undefined);
+      setError('');
     } catch (reason) {
-      const err = reason as { code?: string; message?: string };
-      setError(err.code === 'PLAN_REQUIRED' ? 'This video requires a plan upgrade.' : err.message || 'Could not load video');
+      const err = reason as { message?: string };
+      setError(err.message || 'Could not load video');
     }
-  }, [api, firebaseUser, videoId]);
+  }, [videoId]);
 
   useEffect(() => {
     void load();
   }, [load]);
 
-  if (error) return <div className="page"><p className="form-error">{error}</p></div>;
+  async function toggleLike() {
+    if (!firebaseUser) {
+      router.push('/login');
+      return;
+    }
+    try {
+      const data = await api<{ liked: boolean; likes: number }>(`/videos/${videoId}/like`, { method: 'POST' });
+      setVideo((current) => (current ? { ...current, liked: data.liked, likes: data.likes } : current));
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : 'Could not like video');
+    }
+  }
+
+  async function saveEdits() {
+    if (!video) return;
+    setOwnerBusy(true);
+    try {
+      const data = await api<{ video: Video }>(`/videos/${videoId}`, {
+        method: 'PATCH',
+        body: { title: editTitle, description: editDescription, planRequired: editPlan, downloadable: editDownloadable },
+      });
+      setVideo(data.video);
+      setEditMode(false);
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : 'Could not update video');
+    } finally {
+      setOwnerBusy(false);
+    }
+  }
+
+  async function removeVideo() {
+    if (!video || !window.confirm('Delete this video? This cannot be undone.')) return;
+    setOwnerBusy(true);
+    try {
+      await api(`/videos/${videoId}`, { method: 'DELETE' });
+      router.push('/');
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : 'Could not delete video');
+      setOwnerBusy(false);
+    }
+  }
+
+  if (error && !video) return <div className="page"><p className="form-error">{error}</p></div>;
   if (!video) return <div className="page"><p className="muted">Loading video…</p></div>;
 
+  const nextVideo = related[0] || null;
+  const locked = video.canAccess === false;
+  const isOwner = Boolean(profile && video.isOwner);
+
   return (
-    <div className="watch-layout">
+    <div className="watch-layout yt-watch">
       <div className="watch-primary">
-        <VideoPlayer
-          video={video}
-          nextVideo={nextVideo}
-          onNext={() => {
-            if (nextVideo) window.location.assign(`/watch/${nextVideo.id}`);
-          }}
-        />
-        <section className="video-info">
+        {locked ? (
+          <section className="panel locked-video">
+            <div className="locked-thumb">
+              {video.thumbnailUrl ? <img src={video.thumbnailUrl} alt={video.title} /> : <span className="thumb-placeholder">▶</span>}
+            </div>
+            <h2>This video requires a {video.planRequired} plan</h2>
+            <p className="muted">{video.accessDeniedReason || 'Upgrade your plan to watch this premium video.'}</p>
+            <Link className="btn primary" href="/plans">View plans</Link>
+          </section>
+        ) : (
+          <VideoPlayer
+            video={video}
+            nextVideo={nextVideo}
+            onNext={() => {
+              if (nextVideo) window.location.assign(`/watch/${nextVideo.id}`);
+            }}
+          />
+        )}
+
+        <section className="video-info yt-video-info">
           <h1>{video.title}</h1>
-          <div className="row gap wrap muted">
-            <span>{formatRelativeTime(video.createdAt)}</span>
-            <span>{video.views.toLocaleString()} views</span>
-            <span>{formatDuration(video.durationSeconds)}</span>
-            <span className="badge">{video.language}</span>
-            {video.planRequired !== 'free' ? <span className="badge warning">{video.planRequired}</span> : null}
+          <div className="yt-watch-meta-row">
+            <div className="yt-channel-row">
+              <div className="avatar">{video.ownerName?.slice(0, 1).toUpperCase() || 'Y'}</div>
+              <div>
+                <div className="yt-channel-name">{video.ownerName || 'YourTube creator'}</div>
+                <div className="muted fine-print">{video.views.toLocaleString()} views · {formatRelativeTime(video.createdAt)}</div>
+              </div>
+            </div>
+            <div className="row gap wrap">
+              <button className={`btn ghost ${video.liked ? 'active-like' : ''}`} onClick={toggleLike}>
+                {video.liked ? '👍 Liked' : '👍 Like'} {video.likes}
+              </button>
+              <DownloadButton videoId={video.id} downloadable={video.downloadable} locked={locked} planRequired={video.planRequired} />
+            </div>
           </div>
-          <p>{video.description || 'No description provided.'}</p>
-          <DownloadButton videoId={video.id} downloadable={video.downloadable} />
+
+          <div className="yt-description-box">
+            <div className="row gap wrap muted fine-print">
+              <strong>{video.views.toLocaleString()} views</strong>
+              <span>{formatRelativeTime(video.createdAt)}</span>
+              <span>{formatDuration(video.durationSeconds)}</span>
+              <span className="badge">{video.language}</span>
+              {video.planRequired !== 'free' ? <span className="badge warning">{video.planRequired}</span> : null}
+            </div>
+            <p>{video.description || 'No description provided.'}</p>
+          </div>
+
+          {isOwner ? (
+            <div className="panel owner-panel">
+              <div className="row gap wrap" style={{ justifyContent: 'space-between' }}>
+                <h2 style={{ margin: 0 }}>Channel owner controls</h2>
+                <div className="row gap wrap">
+                  <button className="btn ghost small" onClick={() => setEditMode((v) => !v)}>{editMode ? 'Cancel' : 'Edit details'}</button>
+                  <button className="btn ghost small" onClick={() => void saveEdits()} disabled={ownerBusy || !editMode}>Save</button>
+                  <button className="btn ghost small danger-text" onClick={() => void removeVideo()} disabled={ownerBusy}>Delete</button>
+                </div>
+              </div>
+              {editMode ? (
+                <div className="upload-form owner-edit-form">
+                  <label className="field"><span>Title</span><input className="input" value={editTitle} onChange={(e) => setEditTitle(e.target.value)} /></label>
+                  <label className="field"><span>Description</span><textarea className="input" rows={4} value={editDescription} onChange={(e) => setEditDescription(e.target.value)} /></label>
+                  <div className="row gap wrap">
+                    <label className="field"><span>Plan required</span>
+                      <select value={editPlan} onChange={(e) => setEditPlan(e.target.value as Video['planRequired'])}>
+                        <option value="free">Free</option><option value="bronze">Bronze</option><option value="silver">Silver</option><option value="gold">Gold</option>
+                      </select>
+                    </label>
+                    <label className="checkbox-field"><input type="checkbox" checked={editDownloadable} onChange={(e) => setEditDownloadable(e.target.checked)} /> Allow downloads</label>
+                  </div>
+                </div>
+              ) : null}
+            </div>
+          ) : null}
+
+          {error ? <p className="form-error">{error}</p> : null}
         </section>
 
         <Comments videoId={video.id} />
@@ -71,15 +187,25 @@ export default function WatchPage() {
 
       <aside className="watch-sidebar">
         <WatchParty videoId={video.id} videoTitle={video.title} />
-        {nextVideo ? (
-          <section className="panel">
-            <h2>Up next</h2>
-            <a href={`/watch/${nextVideo.id}`} className="up-next">
-              <strong>{nextVideo.title}</strong>
-              <span className="fine-print">{formatDuration(nextVideo.durationSeconds)}</span>
-            </a>
-          </section>
-        ) : null}
+        <section className="panel">
+          <h2>Related videos</h2>
+          <div className="related-list">
+            {related.length === 0 ? <p className="muted">No related videos yet.</p> : null}
+            {related.map((item) => (
+              <a href={`/watch/${item.id}`} className="related-item" key={item.id}>
+                <div className="related-thumb">
+                  {item.thumbnailUrl ? <img src={item.thumbnailUrl} alt={item.title} /> : <span className="thumb-placeholder">▶</span>}
+                  {item.durationSeconds ? <span className="duration">{formatDuration(item.durationSeconds)}</span> : null}
+                </div>
+                <div className="related-meta">
+                  <strong>{item.title}</strong>
+                  <span className="muted fine-print">{item.ownerName}</span>
+                  <span className="muted fine-print">{item.views.toLocaleString()} views · {formatRelativeTime(item.createdAt)}</span>
+                </div>
+              </a>
+            ))}
+          </div>
+        </section>
       </aside>
     </div>
   );

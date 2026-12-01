@@ -1,5 +1,6 @@
 import { Router } from 'express';
-import { requireRole } from '../middleware/auth.js';
+import { authenticate, optionalAuthenticate, requireRole } from '../middleware/auth.js';
+import { requireTrustedContext } from '../middleware/trustedContext.js';
 import { validate } from '../middleware/validate.js';
 import {
   createCommentSchema,
@@ -19,12 +20,12 @@ import {
 
 const router = Router();
 
-router.post('/videos/:videoId/comments', validate(createCommentSchema), createComment);
-router.get('/videos/:videoId/comments', validate(listCommentsSchema, 'query'), listComments);
-router.post('/comments/:id/like', likeComment);
-router.post('/comments/:id/dislike', dislikeComment);
-router.post('/comments/:id/report', validate(reportCommentSchema), reportComment);
-router.get('/comments/reported', requireRole('moderator', 'admin'), getReportedComments);
-router.patch('/comments/:id/moderate', requireRole('moderator', 'admin'), validate(moderateCommentSchema), moderateComment);
+router.post('/videos/:videoId/comments', authenticate, requireTrustedContext, validate(createCommentSchema), createComment);
+router.get('/videos/:videoId/comments', optionalAuthenticate, validate(listCommentsSchema, 'query'), listComments);
+router.post('/comments/:id/like', authenticate, requireTrustedContext, likeComment);
+router.post('/comments/:id/dislike', authenticate, requireTrustedContext, dislikeComment);
+router.post('/comments/:id/report', authenticate, requireTrustedContext, validate(reportCommentSchema), reportComment);
+router.get('/comments/reported', authenticate, requireTrustedContext, requireRole('moderator', 'admin'), getReportedComments);
+router.patch('/comments/:id/moderate', authenticate, requireTrustedContext, requireRole('moderator', 'admin'), validate(moderateCommentSchema), moderateComment);
 
 export default router;

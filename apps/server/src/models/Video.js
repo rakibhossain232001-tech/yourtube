@@ -24,6 +24,7 @@ const videoSchema = new Schema(
     downloadable: { type: Boolean, default: true },
     status: { type: String, enum: ['processing', 'ready', 'removed'], default: 'ready' },
     views: { type: Number, default: 0 },
+    likes: { type: [Schema.Types.ObjectId], ref: 'User', default: [] },
     uploadedBy: { type: Schema.Types.ObjectId, ref: 'User', required: true },
   },
   { timestamps: true },

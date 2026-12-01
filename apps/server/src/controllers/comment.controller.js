@@ -11,14 +11,9 @@ import Comment from '../models/Comment.js';
 import Report from '../models/Report.js';
 import Video from '../models/Video.js';
 
-async function assertVideoAccess(req) {
+async function getVisibleVideo(req) {
   const video = await Video.findOne({ _id: req.params.videoId, status: 'ready' });
   if (!video) throw ApiError.notFound('Video not found');
-  if (!canAccessVideo(req.user, video)) {
-    throw ApiError.forbidden('Upgrade your plan to comment on this video', 'PLAN_REQUIRED', {
-      requiredPlan: video.planRequired,
-    });
-  }
   return video;
 }
 
@@ -42,7 +37,7 @@ async function cachedTranslation(comment, language) {
 }
 
 export const createComment = asyncHandler(async (req, res) => {
-  await assertVideoAccess(req);
+  await getVisibleVideo(req);
 
   const { text, language, replyTo, locationVisibility } = req.body;
   const analysis = analyzeComment(text);
@@ -90,7 +85,7 @@ export const createComment = asyncHandler(async (req, res) => {
 
 export const listComments = asyncHandler(async (req, res) => {
   const { page, limit, lang } = req.query;
-  await assertVideoAccess(req);
+  await getVisibleVideo(req);
 
   const filter = {
     videoId: req.params.videoId,
@@ -105,8 +100,8 @@ export const listComments = asyncHandler(async (req, res) => {
 
   const shaped = await Promise.all(
     comments.map(async (comment) => {
-      const { translation, unavailable } = await cachedTranslation(comment, lang);
-      return serializeComment(comment, req.user._id, translation, unavailable);
+      const { translation, unavailable } = lang && req.user ? await cachedTranslation(comment, lang) : { translation: null, unavailable: Boolean(lang) };
+      return serializeComment(comment, req.user?._id, translation, unavailable);
     }),
   );
 

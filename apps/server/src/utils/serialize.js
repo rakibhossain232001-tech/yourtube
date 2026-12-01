@@ -39,8 +39,12 @@ export function serializeUser(user) {
   };
 }
 
-export function serializeVideo(video) {
+export function serializeVideo(video, viewer) {
   if (!video) return null;
+  const viewerId = viewer?._id?.toString?.() || viewer?.id?.toString?.() || viewer?.toString?.();
+  const ownerId = video.uploadedBy?._id?.toString?.() || video.uploadedBy?.toString?.();
+  const likes = video.likes || [];
+  const likedVideos = viewer?.likedVideos || [];
   return {
     id: video._id?.toString(),
     title: video.title,
@@ -54,6 +58,12 @@ export function serializeVideo(video) {
     planRequired: video.planRequired,
     downloadable: video.downloadable,
     views: video.views || 0,
+    likes: likes.length,
+    liked: Boolean(viewerId && (likes.some((id) => id.toString() === viewerId) || likedVideos.some((id) => id.toString() === video._id?.toString()))),
+    isOwner: Boolean(viewerId && ownerId && viewerId === ownerId),
+    uploadedBy: ownerId,
+    ownerName: video.ownerName || video.uploadedBy?.displayName || 'YourTube creator',
+    ownerAvatar: video.ownerAvatar || video.uploadedBy?.photoURL || '',
     createdAt: video.createdAt,
   };
 }

@@ -2,59 +2,66 @@
 
 import Link from 'next/link';
 import { useCallback, useEffect, useState } from 'react';
-import { useApi, useAuth } from './AuthProvider';
+import { useSearchParams } from 'next/navigation';
+import { apiFetch } from '@/lib/api';
 import { formatDuration, formatRelativeTime } from '@/lib/plans';
 import type { Video } from '@/lib/types';
 
 export function VideoFeed() {
-  const api = useApi();
-  const { firebaseUser, loading } = useAuth();
+  const searchParams = useSearchParams();
+  const urlQ = searchParams.get('q') || '';
   const [videos, setVideos] = useState<Video[]>([]);
-  const [search, setSearch] = useState('');
+  const [search, setSearch] = useState(urlQ);
   const [error, setError] = useState('');
+  const [loading, setLoading] = useState(true);
 
-  const load = useCallback(async () => {
-    if (!firebaseUser) return;
+  useEffect(() => {
+    setSearch(urlQ);
+  }, [urlQ]);
+
+  const load = useCallback(async (term: string) => {
+    setLoading(true);
     try {
-      const query = search.trim() ? `?search=${encodeURIComponent(search.trim())}` : '';
-      const data = await api<{ videos: Video[] }>(`/videos${query}`);
+      const query = term.trim() ? `?search=${encodeURIComponent(term.trim())}` : '';
+      const data = await apiFetch<{ videos: Video[] }>(`/videos${query}`);
       setVideos(data.videos);
       setError('');
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : 'Could not load videos');
+    } finally {
+      setLoading(false);
     }
-  }, [api, firebaseUser, search]);
+  }, []);
 
   useEffect(() => {
-    void load();
-  }, [load]);
-
-  if (loading) return <p className="muted">Loading…</p>;
-  if (!firebaseUser) {
-    return (
-      <div className="empty-state">
-        <h2>Welcome to YourTube</h2>
-        <p className="muted">Sign in to watch videos, translate comments and join watch parties.</p>
-        <Link className="btn primary" href="/login">Sign in</Link>
-      </div>
-    );
-  }
+    const timer = window.setTimeout(() => void load(search), 250);
+    return () => window.clearTimeout(timer);
+  }, [load, search]);
 
   return (
-    <div>
-      <div className="feed-toolbar">
-        <input
-          className="input"
-          placeholder="Search videos…"
-          value={search}
-          onChange={(event) => setSearch(event.target.value)}
-        />
+    <div className="yt-home">
+      <div className="feed-toolbar yt-toolbar">
+        <div className="search-wrap">
+          <input
+            className="input search-input"
+            placeholder="Search"
+            value={search}
+            onChange={(event) => setSearch(event.target.value)}
+            aria-label="Search videos"
+          />
+        </div>
       </div>
       {error ? <p className="form-error">{error}</p> : null}
-      {videos.length === 0 ? <p className="muted">No videos found. Uploaded videos will appear here.</p> : null}
-      <div className="video-grid-feed">
+      {loading ? <p className="muted">Loading videos…</p> : null}
+      {!loading && videos.length === 0 ? (
+        <div className="empty-state">
+          <h2>No videos found</h2>
+          <p className="muted">Try a different search, or upload the first video to your channel.</p>
+        </div>
+      ) : null}
+      <div className="video-grid-feed yt-grid">
         {videos.map((video) => (
-          <Link href={`/watch/${video.id}`} className="video-card" key={video.id}>
+          <Link href={`/watch/${video.id}`} className="video-card yt-card" key={video.id}>
             <div className="thumbnail">
               {video.thumbnailUrl ? (
                 // eslint-disable-next-line @next/next/no-img-element
@@ -64,10 +71,18 @@ export function VideoFeed() {
               )}
               {video.durationSeconds ? <span className="duration">{formatDuration(video.durationSeconds)}</span> : null}
             </div>
-            <div className="video-card-body">
-              <h3>{video.title}</h3>
-              <p className="muted">{formatRelativeTime(video.createdAt)}</p>
-              {video.planRequired !== 'free' ? <span className="badge warning">{video.planRequired}</span> : null}
+            <div className="yt-card-meta">
+              <div className="avatar tiny" aria-hidden="true">
+                {video.ownerName?.slice(0, 1).toUpperCase() || 'Y'}
+              </div>
+              <div className="video-card-body">
+                <h3 className="yt-title">{video.title}</h3>
+                <p className="muted yt-channel">{video.ownerName || 'YourTube creator'}</p>
+                <p className="muted yt-subline">
+                  {video.views.toLocaleString()} views · {formatRelativeTime(video.createdAt)}
+                  {video.planRequired !== 'free' ? <span className="badge warning inline-badge">{video.planRequired}</span> : null}
+                </p>
+              </div>
             </div>
           </Link>
         ))}

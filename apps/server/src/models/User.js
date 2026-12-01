@@ -33,10 +33,21 @@ const userSchema = new Schema(
 
     // { "2026-12-01": 3 } — key is an IST calendar date.
     downloadUsage: { type: Map, of: Number, default: () => new Map() },
+    watchHistory: {
+      type: [
+        {
+          videoId: { type: Schema.Types.ObjectId, ref: 'Video', required: true },
+          watchedAt: { type: Date, default: Date.now },
+        },
+      ],
+      default: [],
+    },
+    likedVideos: { type: [Schema.Types.ObjectId], ref: 'Video', default: [] },
   },
   { timestamps: true, toJSON: { flattenMaps: true } },
 );
 
 userSchema.index({ createdAt: -1 });
+userSchema.index({ 'watchHistory.watchedAt': -1 });
 
 export default mongoose.model('User', userSchema);

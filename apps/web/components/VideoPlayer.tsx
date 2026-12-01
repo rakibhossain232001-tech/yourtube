@@ -74,31 +74,37 @@ export function VideoPlayer({ video, nextVideo, onNext }: VideoPlayerProps) {
   return (
     <section className="player-card">
       <div ref={surfaceRef} className="player-surface" onDoubleClick={handleDoubleClick}>
-        <video
-          ref={mediaRef}
-          src={video.secureUrl}
-          poster={video.thumbnailUrl || undefined}
-          playsInline
-          preload="metadata"
-          onClick={togglePlay}
-          onPlay={() => setPlaying(true)}
-          onPause={() => setPlaying(false)}
-          onWaiting={() => setBuffering(true)}
-          onPlaying={() => setBuffering(false)}
-          onCanPlay={() => setBuffering(false)}
-          onLoadedMetadata={(event) => setDuration(event.currentTarget.duration || video.durationSeconds)}
-          onDurationChange={(event) => setDuration(event.currentTarget.duration || video.durationSeconds)}
-          onTimeUpdate={(event) => {
-            const time = event.currentTarget.currentTime;
-            setCurrentTime(time);
-            if (time >= maxSeconds && !limitReached) {
-              event.currentTarget.pause();
-              setLimitReached(true);
-            }
-          }}
-          onEnded={() => setPlaying(false)}
-          muted={muted}
-        />
+        {video.secureUrl ? (
+          <video
+            ref={mediaRef}
+            src={video.secureUrl}
+            poster={video.thumbnailUrl || undefined}
+            playsInline
+            preload="metadata"
+            onClick={togglePlay}
+            onPlay={() => setPlaying(true)}
+            onPause={() => setPlaying(false)}
+            onWaiting={() => setBuffering(true)}
+            onPlaying={() => setBuffering(false)}
+            onCanPlay={() => setBuffering(false)}
+            onLoadedMetadata={(event) => setDuration(event.currentTarget.duration || video.durationSeconds)}
+            onDurationChange={(event) => setDuration(event.currentTarget.duration || video.durationSeconds)}
+            onTimeUpdate={(event) => {
+              const time = event.currentTarget.currentTime;
+              setCurrentTime(time);
+              if (time >= maxSeconds && !limitReached) {
+                event.currentTarget.pause();
+                setLimitReached(true);
+              }
+            }}
+            onEnded={() => setPlaying(false)}
+            muted={muted}
+          />
+        ) : (
+          <div className="locked-player-placeholder">
+            {video.thumbnailUrl ? <img src={video.thumbnailUrl} alt={video.title} /> : null}
+          </div>
+        )}
 
         {buffering ? <div className="player-spinner" aria-label="Loading video" /> : null}
         {!playing && !buffering ? (

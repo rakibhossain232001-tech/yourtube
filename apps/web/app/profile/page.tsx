@@ -1,30 +1,44 @@
 'use client';
 
 import Link from 'next/link';
-import { useCallback, useEffect, useState } from 'react';
+import { Suspense, useCallback, useEffect, useState } from 'react';
+import { useSearchParams } from 'next/navigation';
 import { useApi, useAuth } from '@/components/AuthProvider';
-import { FALLBACK_PLANS, formatDuration } from '@/lib/plans';
-import type { DownloadItem } from '@/lib/types';
+import { FALLBACK_PLANS, formatDuration, formatRelativeTime } from '@/lib/plans';
+import type { DownloadItem, Video } from '@/lib/types';
 
-export default function ProfilePage() {
+function ProfileContent() {
   const api = useApi();
+  const searchParams = useSearchParams();
+  const tab = (searchParams.get('tab') || 'history') as 'history' | 'liked' | 'downloads' | 'channel';
   const { firebaseUser, loading, profile, refreshProfile } = useAuth();
   const [downloads, setDownloads] = useState<DownloadItem[]>([]);
+  const [history, setHistory] = useState<Video[]>([]);
+  const [liked, setLiked] = useState<Video[]>([]);
+  const [myVideos, setMyVideos] = useState<Video[]>([]);
   const [error, setError] = useState('');
 
-  const loadDownloads = useCallback(async () => {
+  const load = useCallback(async () => {
     if (!firebaseUser) return;
     try {
-      const data = await api<{ downloads: DownloadItem[] }>('/downloads');
-      setDownloads(data.downloads);
+      const [d, h, l, mine] = await Promise.all([
+        api<{ downloads: DownloadItem[] }>('/downloads').catch(() => ({ downloads: [] })),
+        api<{ videos: Video[] }>('/videos/history').catch(() => ({ videos: [] })),
+        api<{ videos: Video[] }>('/videos/liked').catch(() => ({ videos: [] })),
+        api<{ videos: Video[] }>('/videos?mine=true&limit=50').catch(() => ({ videos: [] })),
+      ]);
+      setDownloads(d.downloads);
+      setHistory(h.videos);
+      setLiked(l.videos);
+      setMyVideos(mine.videos);
     } catch (reason) {
-      setError(reason instanceof Error ? reason.message : 'Could not load downloads');
+      setError(reason instanceof Error ? reason.message : 'Could not load profile data');
     }
   }, [api, firebaseUser]);
 
   useEffect(() => {
-    void loadDownloads();
-  }, [loadDownloads]);
+    void load();
+  }, [load]);
 
   if (loading) return <p className="muted">Loading…</p>;
   if (!firebaseUser || !profile) {
@@ -50,83 +64,105 @@ export default function ProfilePage() {
 
   async function refreshUrl(id: string) {
     const data = await api<{ download: DownloadItem }>(`/downloads/${id}/refresh`, { method: 'POST' });
-    setDownloads((current) =>
-      current.map((item) => (item.id === id ? data.download : item)),
-    );
+    setDownloads((current) => current.map((item) => (item.id === id ? data.download : item)));
   }
+
+  const list = tab === 'liked' ? liked : tab === 'downloads' ? [] : tab === 'channel' ? myVideos : history;
 
   return (
     <div className="page">
-      <section className="profile-header">
+      <section className="profile-header yt-profile-header">
         <div className="avatar large">{profile.displayName?.slice(0, 1).toUpperCase() || '🙂'}</div>
         <div>
           <h1>{profile.displayName || 'YourTube user'}</h1>
-          <p className="muted">{profile.email}</p>
-          <span className="badge success">{plan.name} plan</span>
+          <p className="muted">{profile.email} · {plan.name} plan</p>
+          <div className="row gap wrap">
+            <Link className="btn ghost small" href="/upload">Upload video</Link>
+            <Link className="btn ghost small" href="/plans">Manage subscription</Link>
+          </div>
         </div>
       </section>
 
       {error ? <p className="form-error">{error}</p> : null}
 
-      <div className="profile-grid">
+      <div className="profile-grid yt-profile-grid">
         <section className="panel">
           <h2>Account & preferences</h2>
           <dl className="detail-list">
             <div><dt>Role</dt><dd>{profile.role}</dd></div>
             <div><dt>Plan</dt><dd>{plan.name}</dd></div>
-            <div><dt>Valid until</dt><dd>{profile.planExpiresAt ? new Date(profile.planExpiresAt).toLocaleDateString() : 'Free plan'}</dd></div>
             <div><dt>Downloads today</dt><dd>{profile.downloadsToday} / {plan.dailyDownloads}</dd></div>
-            <div><dt>Last known region</dt><dd>{profile.lastLoginContext.state || 'Unknown'}</dd></div>
             <div><dt>Theme</dt><dd>{profile.theme} ({profile.themeMode})</dd></div>
           </dl>
-
           <label className="field">
             <span>Location shown on comments</span>
-            <select
-              value={profile.locationVisibility}
-              onChange={(event) => changePrivacy(event.target.value as 'off' | 'region' | 'city')}
-            >
+            <select value={profile.locationVisibility} onChange={(event) => changePrivacy(event.target.value as 'off' | 'region' | 'city')}>
               <option value="off">Hidden (recommended)</option>
               <option value="region">Region / state only</option>
               <option value="city">City (explicit opt-in)</option>
             </select>
           </label>
-
           <label className="field">
             <span>Theme mode</span>
-            <select
-              value={profile.themeMode}
-              onChange={(event) => changeThemeMode(event.target.value as 'auto' | 'manual')}
-            >
+            <select value={profile.themeMode} onChange={(event) => changeThemeMode(event.target.value as 'auto' | 'manual')}>
               <option value="auto">Automatic (IST login time)</option>
               <option value="manual">Manual (my saved choice)</option>
             </select>
           </label>
-
-          <Link className="btn secondary" href="/plans">Manage subscription</Link>
         </section>
 
-        <section className="panel">
-          <h2>Downloads</h2>
-          {downloads.length === 0 ? <p className="muted">No downloads yet.</p> : null}
-          <div className="download-list">
-            {downloads.map((download) => (
-              <article key={download.id} className="download-row">
-                <div>
-                  <strong>{download.title}</strong>
-                  <p className="fine-print">
-                    {download.istDate} · {download.planAtDownload} plan · {formatDuration(download.durationSeconds)}
-                  </p>
-                </div>
-                <div className="row gap">
-                  <a className="btn ghost small" href={download.downloadUrl} download>Download</a>
-                  <button className="btn ghost small" onClick={() => refreshUrl(download.id)}>Refresh URL</button>
-                </div>
-              </article>
-            ))}
+        <section className="panel yt-library-panel">
+          <div className="yt-tabs">
+            <Link href="/profile?tab=history" className={tab === 'history' ? 'active' : ''}>History</Link>
+            <Link href="/profile?tab=liked" className={tab === 'liked' ? 'active' : ''}>Liked videos</Link>
+            <Link href="/profile?tab=downloads" className={tab === 'downloads' ? 'active' : ''}>Downloads</Link>
+            <Link href="/profile?tab=channel" className={tab === 'channel' ? 'active' : ''}>Your videos</Link>
           </div>
+
+          {tab === 'downloads' ? (
+            <div className="download-list">
+              {downloads.length === 0 ? <p className="muted">No downloads yet.</p> : null}
+              {downloads.map((download) => (
+                <article key={download.id} className="download-row">
+                  <div>
+                    <strong>{download.title}</strong>
+                    <p className="fine-print">{download.istDate} · {download.planAtDownload} plan · {formatDuration(download.durationSeconds)}</p>
+                  </div>
+                  <div className="row gap">
+                    <a className="btn ghost small" href={download.downloadUrl} download>Download</a>
+                    <button className="btn ghost small" onClick={() => refreshUrl(download.id)}>Refresh URL</button>
+                  </div>
+                </article>
+              ))}
+            </div>
+          ) : (
+            <div className="related-list">
+              {list.length === 0 ? <p className="muted">Nothing here yet.</p> : null}
+              {list.map((video) => (
+                <Link href={`/watch/${video.id}`} className="related-item" key={`${tab}-${video.id}`}>
+                  <div className="related-thumb">
+                    {video.thumbnailUrl ? <img src={video.thumbnailUrl} alt={video.title} /> : <span className="thumb-placeholder">▶</span>}
+                    {video.durationSeconds ? <span className="duration">{formatDuration(video.durationSeconds)}</span> : null}
+                  </div>
+                  <div className="related-meta">
+                    <strong>{video.title}</strong>
+                    <span className="muted fine-print">{video.ownerName}</span>
+                    <span className="muted fine-print">{video.views.toLocaleString()} views · {formatRelativeTime(video.createdAt)}</span>
+                  </div>
+                </Link>
+              ))}
+            </div>
+          )}
         </section>
       </div>
     </div>
+  );
+}
+
+export default function ProfilePage() {
+  return (
+    <Suspense fallback={<p className="muted">Loading…</p>}>
+      <ProfileContent />
+    </Suspense>
   );
 }

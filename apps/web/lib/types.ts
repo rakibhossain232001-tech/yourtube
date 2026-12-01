@@ -34,7 +34,15 @@ export interface Video {
   planRequired: PlanId;
   downloadable: boolean;
   views: number;
+  likes: number;
+  liked: boolean;
+  isOwner: boolean;
+  uploadedBy: string;
+  ownerName: string;
+  ownerAvatar: string;
   createdAt: string;
+  canAccess?: boolean;
+  accessDeniedReason?: string;
 }
 
 export interface CommentItem {

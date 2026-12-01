@@ -1,6 +1,7 @@
 'use client';
 
 import { useCallback, useEffect, useState, type FormEvent } from 'react';
+import { apiFetch } from '@/lib/api';
 import { useApi, useAuth } from './AuthProvider';
 import { formatRelativeTime } from '@/lib/plans';
 import type { CommentItem } from '@/lib/types';
@@ -34,7 +35,7 @@ export function Comments({ videoId }: { videoId: string }) {
   const load = useCallback(
     async (nextPage: number, replace: boolean) => {
       try {
-        const data = await api<{ comments: CommentItem[] }>(
+        const data = await apiFetch<{ comments: CommentItem[] }>(
           `/videos/${videoId}/comments?page=${nextPage}&limit=20&lang=${preferredLanguage}`,
         );
         setComments((current) => (replace ? data.comments : [...current, ...data.comments]));
@@ -43,7 +44,7 @@ export function Comments({ videoId }: { videoId: string }) {
         setError(reason instanceof Error ? reason.message : 'Could not load comments');
       }
     },
-    [api, preferredLanguage, videoId],
+    [preferredLanguage, videoId],
   );
 
   useEffect(() => {
@@ -54,6 +55,10 @@ export function Comments({ videoId }: { videoId: string }) {
   async function submit(event: FormEvent) {
     event.preventDefault();
     if (!text.trim()) return;
+    if (!profile) {
+      setError('Please sign in to comment.');
+      return;
+    }
     setBusy(true);
     setError('');
     try {
@@ -71,6 +76,10 @@ export function Comments({ videoId }: { videoId: string }) {
   }
 
   async function react(id: string, type: 'like' | 'dislike') {
+    if (!profile) {
+      setError('Please sign in to react to comments.');
+      return;
+    }
     try {
       const data = await api<ReactionResponse>(`/comments/${id}/${type}`, { method: 'POST' });
       setComments((current) =>
@@ -82,6 +91,10 @@ export function Comments({ videoId }: { videoId: string }) {
   }
 
   async function report(comment: CommentItem) {
+    if (!profile) {
+      setError('Please sign in to report comments.');
+      return;
+    }
     const reason = window.prompt(
       'Why are you reporting this comment? (abusive / spam / misinformation / harassment / other)',
       'spam',
@@ -124,13 +137,14 @@ export function Comments({ videoId }: { videoId: string }) {
           <textarea
             className="input"
             rows={3}
-            placeholder="Add a comment in any language…"
+            placeholder={profile ? 'Add a comment in any language…' : 'Sign in to add a comment…'}
             value={text}
             maxLength={2000}
             onChange={(event) => setText(event.target.value)}
+            disabled={!profile}
           />
           <div className="row wrap gap">
-            <select value={language} onChange={(event) => setLanguage(event.target.value)} aria-label="Comment language">
+            <select value={language} onChange={(event) => setLanguage(event.target.value)} aria-label="Comment language" disabled={!profile}>
               {LANGUAGES.map(([code, label]) => (
                 <option key={code} value={code}>{label}</option>
               ))}
@@ -139,12 +153,13 @@ export function Comments({ videoId }: { videoId: string }) {
               value={locationVisibility}
               onChange={(event) => setLocationVisibility(event.target.value as typeof locationVisibility)}
               aria-label="Location visibility"
+              disabled={!profile}
             >
               <option value="off">Hide my location</option>
               <option value="region">Show region only</option>
               <option value="city">Show city (opt-in)</option>
             </select>
-            <button className="btn primary" disabled={busy || !text.trim()}>Post comment</button>
+            <button className="btn primary" disabled={busy || !text.trim() || !profile}>Post comment</button>
           </div>
         </div>
       </form>

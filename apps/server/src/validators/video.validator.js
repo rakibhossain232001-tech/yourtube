@@ -17,8 +17,18 @@ export const saveVideoSchema = z.object({
   tags: z.array(z.string().max(40)).max(10).optional().default([]),
 });
 
+export const updateVideoSchema = z.object({
+  title: z.string().trim().min(1).max(180).optional(),
+  description: z.string().max(5000).optional(),
+  planRequired: z.enum(['free', 'bronze', 'silver', 'gold']).optional(),
+  downloadable: z.boolean().optional(),
+  language: z.string().regex(/^[a-z]{2,5}(-[A-Z]{2})?$/i).optional(),
+  tags: z.array(z.string().max(40)).max(10).optional(),
+}).refine((value) => Object.keys(value).length > 0, 'At least one field must be provided');
+
 export const listVideosSchema = z.object({
   page: z.coerce.number().int().min(1).default(1),
   limit: z.coerce.number().int().min(1).max(50).default(20),
   search: z.string().trim().max(120).optional(),
+  mine: z.enum(['true', 'false']).optional(),
 });

@@ -8,6 +8,7 @@ import { env } from '../config/env.js';
 import { verifyCloudinaryVideo } from '../services/download.service.js';
 import { PLAN_IDS, canAccessVideo, planRank } from '../services/plan.service.js';
 import Video from '../models/Video.js';
+import User from '../models/User.js';
 
 function slugify(value) {
   return String(value)
@@ -102,9 +103,13 @@ export const saveVideo = asyncHandler(async (req, res) => {
 });
 
 export const listVideos = asyncHandler(async (req, res) => {
-  const { page, limit, search } = req.query;
-  const allowedPlans = PLAN_IDS.slice(0, planRank(req.user.plan || 'free') + 1);
-  const filter = { status: 'ready', planRequired: { $in: allowedPlans } };
+  const { page, limit, search, mine } = req.query;
+  const filter = { status: 'ready' };
+
+  if (mine === 'true') {
+    if (!req.user) throw ApiError.unauthorized('Sign in required');
+    filter.uploadedBy = req.user._id;
+  }
 
   if (search) {
     const escaped = search.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
@@ -117,30 +122,61 @@ export const listVideos = asyncHandler(async (req, res) => {
 
   const skip = (page - 1) * limit;
   const [videos, total] = await Promise.all([
-    Video.find(filter).sort({ createdAt: -1 }).skip(skip).limit(limit).lean(),
+    Video.find(filter)
+      .sort({ createdAt: -1 })
+      .skip(skip)
+      .limit(limit)
+      .populate('uploadedBy', 'displayName photoURL')
+      .lean(),
     Video.countDocuments(filter),
   ]);
 
+  const shaped = videos.map((video) => {
+    const owner = video.uploadedBy;
+    return serializeVideo(
+      {
+        ...video,
+        ownerName: owner?.displayName || 'YourTube creator',
+        ownerAvatar: owner?.photoURL || '',
+      },
+      req.user,
+    );
+  });
+
   return success(
     res,
-    { videos: videos.map(serializeVideo) },
+    { videos: shaped },
     'Videos loaded',
     { page, limit, total, pages: Math.ceil(total / limit) },
   );
 });
 
 export const getVideo = asyncHandler(async (req, res) => {
-  const video = await Video.findOne({ _id: req.params.id, status: 'ready' });
+  const video = await Video.findOne({ _id: req.params.id, status: 'ready' }).populate('uploadedBy', 'displayName photoURL');
   if (!video) throw ApiError.notFound('Video not found');
 
-  if (!canAccessVideo(req.user, video)) {
-    throw ApiError.forbidden('This video requires a plan upgrade', 'PLAN_REQUIRED', {
-      requiredPlan: video.planRequired,
-      currentPlan: req.user.plan,
-    });
-  }
+  const canAccess = canAccessVideo(req.user, video);
+  const shaped = serializeVideo(
+    {
+      ...video.toObject(),
+      ownerName: video.uploadedBy?.displayName || 'YourTube creator',
+      ownerAvatar: video.uploadedBy?.photoURL || '',
+    },
+    req.user,
+  );
 
-  return success(res, { video: serializeVideo(video) }, 'Video loaded');
+  return success(
+    res,
+    {
+      video: {
+        ...shaped,
+        canAccess,
+        secureUrl: canAccess ? shaped.secureUrl : '',
+        accessDeniedReason: canAccess ? '' : 'This video requires a plan upgrade',
+      },
+    },
+    'Video loaded',
+  );
 });
 
 export const recordView = asyncHandler(async (req, res) => {
@@ -150,5 +186,109 @@ export const recordView = asyncHandler(async (req, res) => {
     { new: true },
   );
   if (!video) throw ApiError.notFound('Video not found');
+
+  if (req.user) {
+    await User.findByIdAndUpdate(req.user._id, {
+      $pull: { watchHistory: { videoId: video._id } },
+    });
+    await User.findByIdAndUpdate(req.user._id, {
+      $push: {
+        watchHistory: {
+          $each: [{ videoId: video._id, watchedAt: new Date() }],
+          $position: 0,
+          $slice: 100,
+        },
+      },
+    });
+  }
+
   return success(res, { views: video.views }, 'View recorded');
+});
+
+export const toggleLikeVideo = asyncHandler(async (req, res) => {
+  const video = await Video.findOne({ _id: req.params.id, status: 'ready' });
+  if (!video) throw ApiError.notFound('Video not found');
+
+  const userId = req.user._id.toString();
+  const hasLiked = (video.likes || []).some((id) => id.toString() === userId);
+  if (hasLiked) {
+    video.likes.pull(req.user._id);
+    await User.findByIdAndUpdate(req.user._id, { $pull: { likedVideos: video._id } });
+  } else {
+    video.likes.addToSet(req.user._id);
+    await User.findByIdAndUpdate(req.user._id, { $addToSet: { likedVideos: video._id } });
+  }
+  await video.save();
+
+  return success(res, { liked: !hasLiked, likes: video.likes.length }, hasLiked ? 'Like removed' : 'Video liked');
+});
+
+export const updateVideo = asyncHandler(async (req, res) => {
+  const video = await Video.findOne({ _id: req.params.id, status: 'ready' }).populate('uploadedBy', 'displayName photoURL');
+  if (!video) throw ApiError.notFound('Video not found');
+
+  const isOwner = video.uploadedBy?._id?.toString() === req.user._id.toString();
+  if (!isOwner && !['moderator', 'admin'].includes(req.user.role)) {
+    throw ApiError.forbidden('Only the channel owner can modify this video');
+  }
+
+  const updates = req.body;
+  if (updates.planRequired && planRank(updates.planRequired) > planRank(req.user.plan) && !['moderator', 'admin'].includes(req.user.role)) {
+    throw ApiError.forbidden('You cannot set a plan higher than your own', 'PLAN_UPLOAD_RESTRICTED');
+  }
+
+  Object.assign(video, updates);
+  await video.save();
+
+  return success(
+    res,
+    {
+      video: serializeVideo(
+        { ...video.toObject(), ownerName: video.uploadedBy?.displayName, ownerAvatar: video.uploadedBy?.photoURL },
+        req.user,
+      ),
+    },
+    'Video updated',
+  );
+});
+
+export const deleteVideo = asyncHandler(async (req, res) => {
+  const video = await Video.findOne({ _id: req.params.id, status: 'ready' });
+  if (!video) throw ApiError.notFound('Video not found');
+
+  const isOwner = video.uploadedBy?.toString() === req.user._id.toString();
+  if (!isOwner && !['moderator', 'admin'].includes(req.user.role)) {
+    throw ApiError.forbidden('Only the channel owner can delete this video');
+  }
+
+  video.status = 'removed';
+  await video.save();
+  await User.updateMany({}, { $pull: { likedVideos: video._id, watchHistory: { videoId: video._id } } });
+
+  return success(res, { id: video._id.toString() }, 'Video deleted');
+});
+
+export const getLikedVideos = asyncHandler(async (req, res) => {
+  const user = await User.findById(req.user._id).populate({
+    path: 'likedVideos',
+    match: { status: 'ready' },
+    populate: { path: 'uploadedBy', select: 'displayName photoURL' },
+  });
+  const videos = (user?.likedVideos || [])
+    .filter(Boolean)
+    .map((video) => serializeVideo({ ...video.toObject(), ownerName: video.uploadedBy?.displayName, ownerAvatar: video.uploadedBy?.photoURL }, req.user));
+  return success(res, { videos }, 'Liked videos loaded');
+});
+
+export const getWatchHistory = asyncHandler(async (req, res) => {
+  const user = await User.findById(req.user._id).populate({
+    path: 'watchHistory.videoId',
+    match: { status: 'ready' },
+    populate: { path: 'uploadedBy', select: 'displayName photoURL' },
+  });
+  const videos = (user?.watchHistory || [])
+    .map((entry) => entry.videoId)
+    .filter(Boolean)
+    .map((video) => serializeVideo({ ...video.toObject(), ownerName: video.uploadedBy?.displayName, ownerAvatar: video.uploadedBy?.photoURL }, req.user));
+  return success(res, { videos }, 'Watch history loaded');
 });
