@@ -1,0 +1,24 @@
+{
+  "name": "yourtube-clone",
+  "version": "1.0.0",
+  "private": true,
+  "description": "YouTube-style platform with multilingual comments, controlled downloads, subscriptions, contextual themes, custom player and watch parties.",
+  "workspaces": [
+    "apps/server",
+    "apps/web"
+  ],
+  "scripts": {
+    "dev": "concurrently -k -n server,web -c cyan,magenta \"npm:dev:server\" \"npm:dev:web\"",
+    "dev:server": "npm run dev -w yourtube-server",
+    "dev:web": "npm run dev -w yourtube-web",
+    "build": "npm run build -w yourtube-web",
+    "start": "npm run start -w yourtube-server",
+    "test": "npm run test -w yourtube-server"
+  },
+  "devDependencies": {
+    "concurrently": "^9.0.1"
+  },
+  "engines": {
+    "node": ">=20.0.0"
+  }
+}

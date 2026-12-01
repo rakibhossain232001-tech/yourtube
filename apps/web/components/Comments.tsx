@@ -1,0 +1,200 @@
+'use client';
+
+import { useCallback, useEffect, useState, type FormEvent } from 'react';
+import { useApi, useAuth } from './AuthProvider';
+import { formatRelativeTime } from '@/lib/plans';
+import type { CommentItem } from '@/lib/types';
+
+const LANGUAGES = [
+  ['en', 'English'], ['hi', 'हिन्दी'], ['bn', 'বাংলা'], ['mr', 'मराठी'],
+  ['ta', 'தமிழ்'], ['te', 'తెలుగు'], ['fr', 'Français'], ['de', 'Deutsch'],
+  ['es', 'Español'], ['ja', '日本語'], ['ko', '한국어'], ['ar', 'العربية'],
+];
+
+interface ReactionResponse {
+  likes: number;
+  dislikes: number;
+  liked: boolean;
+  disliked: boolean;
+}
+
+export function Comments({ videoId }: { videoId: string }) {
+  const api = useApi();
+  const { profile } = useAuth();
+  const [comments, setComments] = useState<CommentItem[]>([]);
+  const [page, setPage] = useState(1);
+  const [hasMore, setHasMore] = useState(false);
+  const [preferredLanguage, setPreferredLanguage] = useState('en');
+  const [text, setText] = useState('');
+  const [language, setLanguage] = useState('en');
+  const [locationVisibility, setLocationVisibility] = useState<'off' | 'region' | 'city'>('off');
+  const [error, setError] = useState('');
+  const [busy, setBusy] = useState(false);
+
+  const load = useCallback(
+    async (nextPage: number, replace: boolean) => {
+      try {
+        const data = await api<{ comments: CommentItem[] }>(
+          `/videos/${videoId}/comments?page=${nextPage}&limit=20&lang=${preferredLanguage}`,
+        );
+        setComments((current) => (replace ? data.comments : [...current, ...data.comments]));
+        setHasMore(data.comments.length === 20);
+      } catch (reason) {
+        setError(reason instanceof Error ? reason.message : 'Could not load comments');
+      }
+    },
+    [api, preferredLanguage, videoId],
+  );
+
+  useEffect(() => {
+    setPage(1);
+    void load(1, true);
+  }, [load]);
+
+  async function submit(event: FormEvent) {
+    event.preventDefault();
+    if (!text.trim()) return;
+    setBusy(true);
+    setError('');
+    try {
+      const data = await api<{ comment: CommentItem }>(`/videos/${videoId}/comments`, {
+        method: 'POST',
+        body: { text, language, locationVisibility },
+      });
+      setComments((current) => [data.comment, ...current]);
+      setText('');
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : 'Could not post comment');
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function react(id: string, type: 'like' | 'dislike') {
+    try {
+      const data = await api<ReactionResponse>(`/comments/${id}/${type}`, { method: 'POST' });
+      setComments((current) =>
+        current.map((comment) => (comment.id === id ? { ...comment, ...data } : comment)),
+      );
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : 'Could not update reaction');
+    }
+  }
+
+  async function report(comment: CommentItem) {
+    const reason = window.prompt(
+      'Why are you reporting this comment? (abusive / spam / misinformation / harassment / other)',
+      'spam',
+    );
+    if (!reason) return;
+    const allowed = ['abusive', 'spam', 'misinformation', 'harassment', 'other'];
+    const normalized = allowed.includes(reason.toLowerCase()) ? reason.toLowerCase() : 'other';
+    try {
+      await api(`/comments/${comment.id}/report`, {
+        method: 'POST',
+        body: { reason: normalized },
+      });
+      setComments((current) =>
+        current.map((item) =>
+          item.id === comment.id ? { ...item, reported: true, status: 'flagged' } : item,
+        ),
+      );
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Could not report comment');
+    }
+  }
+
+  return (
+    <section className="comments-section">
+      <div className="section-heading">
+        <h2>Comments</h2>
+        <label className="translate-select">
+          Translate to{' '}
+          <select value={preferredLanguage} onChange={(event) => setPreferredLanguage(event.target.value)}>
+            {LANGUAGES.map(([code, label]) => (
+              <option key={code} value={code}>{label}</option>
+            ))}
+          </select>
+        </label>
+      </div>
+
+      <form className="comment-form" onSubmit={submit}>
+        <div className="avatar">{profile?.displayName?.slice(0, 1).toUpperCase() || '🙂'}</div>
+        <div className="comment-form-body">
+          <textarea
+            className="input"
+            rows={3}
+            placeholder="Add a comment in any language…"
+            value={text}
+            maxLength={2000}
+            onChange={(event) => setText(event.target.value)}
+          />
+          <div className="row wrap gap">
+            <select value={language} onChange={(event) => setLanguage(event.target.value)} aria-label="Comment language">
+              {LANGUAGES.map(([code, label]) => (
+                <option key={code} value={code}>{label}</option>
+              ))}
+            </select>
+            <select
+              value={locationVisibility}
+              onChange={(event) => setLocationVisibility(event.target.value as typeof locationVisibility)}
+              aria-label="Location visibility"
+            >
+              <option value="off">Hide my location</option>
+              <option value="region">Show region only</option>
+              <option value="city">Show city (opt-in)</option>
+            </select>
+            <button className="btn primary" disabled={busy || !text.trim()}>Post comment</button>
+          </div>
+        </div>
+      </form>
+
+      {error ? <p className="form-error">{error}</p> : null}
+
+      <div className="comment-list">
+        {comments.length === 0 ? <p className="muted">Be the first to comment.</p> : null}
+        {comments.map((comment) => (
+          <article key={comment.id} className="comment-item">
+            <div className="avatar">{comment.author.username.slice(0, 1).toUpperCase()}</div>
+            <div className="comment-body">
+              <div className="comment-meta">
+                <strong>{comment.author.username}</strong>
+                <span>{formatRelativeTime(comment.createdAt)}</span>
+                {comment.location ? <span className="location-chip">📍 {comment.location}</span> : null}
+                {comment.status === 'flagged' ? <span className="badge warning">Under review</span> : null}
+              </div>
+              <p>{comment.translatedText || comment.text}</p>
+              {comment.translatedText ? (
+                <p className="fine-print">Translated from {comment.language}</p>
+              ) : null}
+              {comment.translationUnavailable ? (
+                <p className="fine-print">Translation is unavailable right now; showing the original.</p>
+              ) : null}
+              <div className="comment-actions">
+                <button className={comment.liked ? 'active' : ''} onClick={() => react(comment.id, 'like')}>
+                  👍 {comment.likes}
+                </button>
+                <button className={comment.disliked ? 'active' : ''} onClick={() => react(comment.id, 'dislike')}>
+                  👎 {comment.dislikes}
+                </button>
+                <button disabled={comment.reported} onClick={() => report(comment)}>
+                  {comment.reported ? 'Reported' : 'Report'}
+                </button>
+              </div>
+            </div>
+          </article>
+        ))}
+      </div>
+
+      {hasMore ? (
+        <button className="btn ghost" onClick={() => {
+          const next = page + 1;
+          setPage(next);
+          void load(next, false);
+        }}>
+          Load more comments
+        </button>
+      ) : null}
+    </section>
+  );
+}
