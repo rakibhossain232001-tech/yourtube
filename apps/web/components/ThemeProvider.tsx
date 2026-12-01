@@ -1,6 +1,15 @@
 'use client';
 
-import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from 'react';
+import {
+  createContext,
+  useCallback,
+  useContext,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type ReactNode,
+} from 'react';
 import { useAuth } from './AuthProvider';
 import type { ThemeName, User } from '@/lib/types';
 
@@ -14,26 +23,44 @@ const ThemeContext = createContext<ThemeContextValue | null>(null);
 const LOCAL_THEME_KEY = 'yourtube_theme';
 
 function applyTheme(theme: ThemeName) {
+  if (typeof document === 'undefined') return;
   document.documentElement.dataset.theme = theme;
   document.documentElement.style.colorScheme = theme;
+}
+
+function readStoredTheme(): ThemeName | null {
+  try {
+    return window.localStorage.getItem(LOCAL_THEME_KEY) === 'light' ? 'light' : null;
+  } catch {
+    return null;
+  }
+}
+
+function saveStoredTheme(theme: ThemeName) {
+  try {
+    window.localStorage.setItem(LOCAL_THEME_KEY, theme);
+  } catch {
+    // Local storage can be unavailable in private browsing; in-memory state still works.
+  }
 }
 
 export function ThemeProvider({ children }: { children: ReactNode }) {
   const { profile, apiRequest, setProfile } = useAuth();
   const [theme, setLocalTheme] = useState<ThemeName>('dark');
+  const themeRequestRef = useRef(0);
 
   useEffect(() => {
-    const stored = window.localStorage.getItem(LOCAL_THEME_KEY) as ThemeName | null;
-    const next = profile?.theme || (stored === 'light' ? 'light' : 'dark');
+    const next = profile?.theme || readStoredTheme() || 'dark';
     setLocalTheme(next);
     applyTheme(next);
   }, [profile?.theme]);
 
   const setTheme = useCallback(
     async (next: ThemeName) => {
+      const requestId = ++themeRequestRef.current;
       setLocalTheme(next);
       applyTheme(next);
-      window.localStorage.setItem(LOCAL_THEME_KEY, next);
+      saveStoredTheme(next);
 
       if (profile) {
         try {
@@ -41,7 +68,7 @@ export function ThemeProvider({ children }: { children: ReactNode }) {
             method: 'PATCH',
             body: { theme: next, mode: 'manual' },
           });
-          setProfile(data.user);
+          if (requestId === themeRequestRef.current) setProfile(data.user);
         } catch {
           // Keep the local choice even if the server is temporarily unavailable.
         }

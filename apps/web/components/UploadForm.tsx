@@ -1,9 +1,13 @@
 'use client';
 
-import { useState, type FormEvent } from 'react';
+import { useEffect, useState, type FormEvent } from 'react';
 import { useRouter } from 'next/navigation';
-import { useApi } from './AuthProvider';
+import { useApi, useAuth } from './AuthProvider';
 import type { PlanId, Video } from '@/lib/types';
+
+const PLAN_RANK: Record<PlanId, number> = { free: 0, bronze: 1, silver: 2, gold: 3 };
+const PLAN_ORDER: PlanId[] = ['free', 'bronze', 'silver', 'gold'];
+const MAX_UPLOAD_BYTES = 2 * 1024 * 1024 * 1024;
 
 interface UploadSignature {
   cloudName: string;
@@ -12,11 +16,17 @@ interface UploadSignature {
   folder: string;
   publicId: string;
   signature: string;
+  fileName: string;
+  contentType: string;
+  maxSizeBytes: number;
+  expiresAt: number;
+  uploadTicket: string;
   uploadUrl: string;
 }
 
 export function UploadForm() {
   const api = useApi();
+  const { profile } = useAuth();
   const router = useRouter();
   const [file, setFile] = useState<File | null>(null);
   const [title, setTitle] = useState('');
@@ -27,10 +37,33 @@ export function UploadForm() {
   const [error, setError] = useState('');
   const [progressMessage, setProgressMessage] = useState('');
 
+  const accountPlan = profile?.plan || 'free';
+  const allowedPlans = PLAN_ORDER.filter((id) => PLAN_RANK[id] <= PLAN_RANK[accountPlan]);
+
+  useEffect(() => {
+    if (!allowedPlans.includes(planRequired)) setPlanRequired(accountPlan);
+  }, [accountPlan, planRequired]); // eslint-disable-line react-hooks/exhaustive-deps
+
   async function handleSubmit(event: FormEvent) {
     event.preventDefault();
     if (!file || !title.trim()) {
       setError('Choose a video file and enter a title');
+      return;
+    }
+    if (!file.type.startsWith('video/')) {
+      setError('Please choose a video file');
+      return;
+    }
+    if (file.size > MAX_UPLOAD_BYTES) {
+      setError('Video files must be 2 GB or smaller');
+      return;
+    }
+    if (description.length > 5000) {
+      setError('Description must be 5000 characters or fewer');
+      return;
+    }
+    if (!allowedPlans.includes(planRequired)) {
+      setError('You cannot restrict a video to a plan above your own');
       return;
     }
 
@@ -58,8 +91,7 @@ export function UploadForm() {
         body: formData,
       });
       if (!uploadResponse.ok) {
-        const body = await uploadResponse.text().catch(() => '');
-        throw new Error(`Cloudinary upload failed: ${body.slice(0, 200)}`);
+        throw new Error('Cloudinary upload failed. Please try again with a supported video file.');
       }
 
       setProgressMessage('Publishing video metadata…');
@@ -67,6 +99,11 @@ export function UploadForm() {
         method: 'POST',
         body: {
           publicId: signature.publicId,
+          fileName: signature.fileName,
+          contentType: signature.contentType,
+          sizeBytes: signature.maxSizeBytes,
+          expiresAt: signature.expiresAt,
+          uploadTicket: signature.uploadTicket,
           title: title.trim(),
           description,
           planRequired,
@@ -101,16 +138,15 @@ export function UploadForm() {
       </label>
       <label className="field">
         <span>Description</span>
-        <textarea className="input" rows={4} value={description} onChange={(event) => setDescription(event.target.value)} />
+        <textarea className="input" rows={4} maxLength={5000} value={description} onChange={(event) => setDescription(event.target.value)} />
       </label>
       <div className="row gap wrap">
         <label className="field">
           <span>Unlock for plan</span>
           <select value={planRequired} onChange={(event) => setPlanRequired(event.target.value as PlanId)}>
-            <option value="free">Free</option>
-            <option value="bronze">Bronze</option>
-            <option value="silver">Silver</option>
-            <option value="gold">Gold</option>
+            {allowedPlans.map((id) => (
+              <option key={id} value={id}>{id[0].toUpperCase() + id.slice(1)}</option>
+            ))}
           </select>
         </label>
         <label className="checkbox-field">

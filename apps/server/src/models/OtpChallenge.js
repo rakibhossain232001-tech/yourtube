@@ -9,6 +9,7 @@ const otpChallengeSchema = new Schema(
     target: { type: String, required: true },
     codeHash: { type: String, required: true },
     attempts: { type: Number, default: 0 },
+    resendCount: { type: Number, default: 0 },
     context: {
       city: String,
       state: String,

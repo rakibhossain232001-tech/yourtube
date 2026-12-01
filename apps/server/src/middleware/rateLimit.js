@@ -40,3 +40,30 @@ export const downloadLimiter = limiter({
   prefix: 'download',
   keyPrefix: 'download',
 });
+
+export const downloadRefreshLimiter = limiter({
+  windowMs: env.RATE_LIMIT_WINDOW_MS,
+  max: env.DOWNLOAD_REFRESH_RATE_LIMIT_MAX,
+  prefix: 'download refresh',
+  keyPrefix: 'download-refresh',
+});
+
+export const webhookLimiter = limiter({
+  windowMs: env.RATE_LIMIT_WINDOW_MS,
+  max: env.WEBHOOK_RATE_LIMIT_MAX,
+  prefix: 'webhook',
+  keyPrefix: 'webhook',
+});
+
+const translationLimiter = limiter({
+  windowMs: env.RATE_LIMIT_WINDOW_MS,
+  max: env.TRANSLATION_RATE_LIMIT_MAX,
+  prefix: 'translation',
+  keyPrefix: 'translate',
+});
+
+/** Only translation requests consume the external-provider budget. */
+export function translationLimiterIfRequested(req, res, next) {
+  if (!req.query.lang) return next();
+  return translationLimiter(req, res, next);
+}

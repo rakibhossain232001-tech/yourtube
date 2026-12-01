@@ -2,6 +2,7 @@ import { Router } from 'express';
 import { authenticate, optionalAuthenticate, requireRole } from '../middleware/auth.js';
 import { requireTrustedContext } from '../middleware/trustedContext.js';
 import { validate } from '../middleware/validate.js';
+import { translationLimiterIfRequested } from '../middleware/rateLimit.js';
 import {
   createCommentSchema,
   listCommentsSchema,
@@ -21,7 +22,13 @@ import {
 const router = Router();
 
 router.post('/videos/:videoId/comments', authenticate, requireTrustedContext, validate(createCommentSchema), createComment);
-router.get('/videos/:videoId/comments', optionalAuthenticate, validate(listCommentsSchema, 'query'), listComments);
+router.get(
+  '/videos/:videoId/comments',
+  optionalAuthenticate,
+  validate(listCommentsSchema, 'query'),
+  translationLimiterIfRequested,
+  listComments,
+);
 router.post('/comments/:id/like', authenticate, requireTrustedContext, likeComment);
 router.post('/comments/:id/dislike', authenticate, requireTrustedContext, dislikeComment);
 router.post('/comments/:id/report', authenticate, requireTrustedContext, validate(reportCommentSchema), reportComment);

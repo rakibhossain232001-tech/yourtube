@@ -1,7 +1,7 @@
 'use client';
 
 import { useCallback, useEffect, useState, type FormEvent } from 'react';
-import { apiFetch } from '@/lib/api';
+import { apiFetch, optionalAuthedFetch } from '@/lib/api';
 import { useApi, useAuth } from './AuthProvider';
 import { formatRelativeTime } from '@/lib/plans';
 import type { CommentItem } from '@/lib/types';
@@ -21,8 +21,9 @@ interface ReactionResponse {
 
 export function Comments({ videoId }: { videoId: string }) {
   const api = useApi();
-  const { profile } = useAuth();
+  const { profile, firebaseUser } = useAuth();
   const [comments, setComments] = useState<CommentItem[]>([]);
+  const [translationEnabled, setTranslationEnabled] = useState(false);
   const [page, setPage] = useState(1);
   const [hasMore, setHasMore] = useState(false);
   const [preferredLanguage, setPreferredLanguage] = useState('en');
@@ -31,11 +32,12 @@ export function Comments({ videoId }: { videoId: string }) {
   const [locationVisibility, setLocationVisibility] = useState<'off' | 'region' | 'city'>('off');
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
+  const [loadingMore, setLoadingMore] = useState(false);
 
   const load = useCallback(
     async (nextPage: number, replace: boolean) => {
       try {
-        const data = await apiFetch<{ comments: CommentItem[] }>(
+        const data = await optionalAuthedFetch<{ comments: CommentItem[] }>(
           `/videos/${videoId}/comments?page=${nextPage}&limit=20&lang=${preferredLanguage}`,
         );
         setComments((current) => (replace ? data.comments : [...current, ...data.comments]));
@@ -44,13 +46,19 @@ export function Comments({ videoId }: { videoId: string }) {
         setError(reason instanceof Error ? reason.message : 'Could not load comments');
       }
     },
-    [preferredLanguage, videoId],
+    [firebaseUser?.uid, preferredLanguage, videoId],
   );
 
   useEffect(() => {
     setPage(1);
     void load(1, true);
   }, [load]);
+
+  useEffect(() => {
+    apiFetch<{ enabled: boolean }>('/translation-config')
+      .then((config) => setTranslationEnabled(config.enabled))
+      .catch(() => setTranslationEnabled(false));
+  }, []);
 
   async function submit(event: FormEvent) {
     event.preventDefault();
@@ -101,7 +109,8 @@ export function Comments({ videoId }: { videoId: string }) {
     );
     if (!reason) return;
     const allowed = ['abusive', 'spam', 'misinformation', 'harassment', 'other'];
-    const normalized = allowed.includes(reason.toLowerCase()) ? reason.toLowerCase() : 'other';
+    const cleaned = reason.trim().toLowerCase();
+    const normalized = allowed.includes(cleaned) ? cleaned : 'other';
     try {
       await api(`/comments/${comment.id}/report`, {
         method: 'POST',
@@ -121,14 +130,18 @@ export function Comments({ videoId }: { videoId: string }) {
     <section className="comments-section">
       <div className="section-heading">
         <h2>Comments</h2>
-        <label className="translate-select">
-          Translate to{' '}
-          <select value={preferredLanguage} onChange={(event) => setPreferredLanguage(event.target.value)}>
-            {LANGUAGES.map(([code, label]) => (
-              <option key={code} value={code}>{label}</option>
-            ))}
-          </select>
-        </label>
+        {translationEnabled ? (
+          <label className="translate-select">
+            Translate to{' '}
+            <select value={preferredLanguage} onChange={(event) => setPreferredLanguage(event.target.value)}>
+              {LANGUAGES.map(([code, label]) => (
+                <option key={code} value={code}>{label}</option>
+              ))}
+            </select>
+          </label>
+        ) : (
+          <span className="fine-print">Translation is not configured on this server.</span>
+        )}
       </div>
 
       <form className="comment-form" onSubmit={submit}>
@@ -174,7 +187,7 @@ export function Comments({ videoId }: { videoId: string }) {
             <div className="comment-body">
               <div className="comment-meta">
                 <strong>{comment.author.username}</strong>
-                <span>{formatRelativeTime(comment.createdAt)}</span>
+                <span suppressHydrationWarning>{formatRelativeTime(comment.createdAt)}</span>
                 {comment.location ? <span className="location-chip">📍 {comment.location}</span> : null}
                 {comment.status === 'flagged' ? <span className="badge warning">Under review</span> : null}
               </div>
@@ -186,10 +199,20 @@ export function Comments({ videoId }: { videoId: string }) {
                 <p className="fine-print">Translation is unavailable right now; showing the original.</p>
               ) : null}
               <div className="comment-actions">
-                <button className={comment.liked ? 'active' : ''} onClick={() => react(comment.id, 'like')}>
+                <button
+                  className={comment.liked ? 'active' : ''}
+                  aria-label={comment.liked ? `Unlike comment (${comment.likes})` : `Like comment (${comment.likes})`}
+                  aria-pressed={comment.liked}
+                  onClick={() => react(comment.id, 'like')}
+                >
                   👍 {comment.likes}
                 </button>
-                <button className={comment.disliked ? 'active' : ''} onClick={() => react(comment.id, 'dislike')}>
+                <button
+                  className={comment.disliked ? 'active' : ''}
+                  aria-label={comment.disliked ? `Remove dislike (${comment.dislikes})` : `Dislike comment (${comment.dislikes})`}
+                  aria-pressed={comment.disliked}
+                  onClick={() => react(comment.id, 'dislike')}
+                >
                   👎 {comment.dislikes}
                 </button>
                 <button disabled={comment.reported} onClick={() => report(comment)}>
@@ -202,12 +225,22 @@ export function Comments({ videoId }: { videoId: string }) {
       </div>
 
       {hasMore ? (
-        <button className="btn ghost" onClick={() => {
-          const next = page + 1;
-          setPage(next);
-          void load(next, false);
-        }}>
-          Load more comments
+        <button
+          className="btn ghost"
+          disabled={loadingMore}
+          onClick={async () => {
+            if (loadingMore) return;
+            const next = page + 1;
+            setLoadingMore(true);
+            setPage(next);
+            try {
+              await load(next, false);
+            } finally {
+              setLoadingMore(false);
+            }
+          }}
+        >
+          {loadingMore ? 'Loading…' : 'Load more comments'}
         </button>
       ) : null}
     </section>

@@ -14,19 +14,37 @@ async function resolveUser(req) {
   });
 
   const now = new Date();
-  const user = await User.findOneAndUpdate(
-    { firebaseUid: decoded.uid },
-    {
-      $set: {
-        email: (decoded.email || `${decoded.uid}@firebase.local`).toLowerCase(),
+  const email = (decoded.email || `${decoded.uid}@firebase.local`).toLowerCase();
+  let user = await User.findOne({ firebaseUid: decoded.uid });
+
+  if (!user) {
+    try {
+      user = await User.create({
+        firebaseUid: decoded.uid,
+        email,
         displayName: decoded.name || decoded.email?.split('@')[0] || 'YourTube User',
         photoURL: decoded.picture || '',
         phone: decoded.phone_number || '',
         lastLoginAt: now,
-      },
-    },
-    { new: true, upsert: true, runValidators: true, setDefaultsOnInsert: true },
-  );
+      });
+    } catch (error) {
+      if (error?.code !== 11000) throw error;
+      // Two sign-ins can race for the same Firebase UID; otherwise the email
+      // belongs to a different identity and must not be silently reassigned.
+      user = await User.findOne({ firebaseUid: decoded.uid });
+      if (!user) {
+        throw ApiError.conflict('This sign-in email is already registered to another account');
+      }
+    }
+  } else {
+    const update = { $set: { lastLoginAt: now } };
+    // Keep operator/private-theme settings intact; only fill missing identity fields.
+    if (!user.email) update.$set.email = email;
+    if (!user.displayName) update.$set.displayName = decoded.name || decoded.email?.split('@')[0] || 'YourTube User';
+    if (!user.photoURL && decoded.picture) update.$set.photoURL = decoded.picture;
+    if (!user.phone && decoded.phone_number) update.$set.phone = decoded.phone_number;
+    user = await User.findByIdAndUpdate(user._id, update, { new: true });
+  }
 
   // Theme is derived from IST login time only while the user is in "auto" mode.
   const today = istDateKey(now);
@@ -49,7 +67,14 @@ export const authenticate = asyncHandler(async (req, _res, next) => {
 });
 
 export const optionalAuthenticate = asyncHandler(async (req, _res, next) => {
-  await resolveUser(req);
+  try {
+    await resolveUser(req);
+  } catch {
+    // A stale/invalid token must never prevent anonymous public browsing.
+    req.user = null;
+    req.firebaseUser = null;
+    req.idToken = null;
+  }
   next();
 });
 

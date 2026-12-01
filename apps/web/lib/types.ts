@@ -45,6 +45,13 @@ export interface Video {
   accessDeniedReason?: string;
 }
 
+export interface PlayerSyncEvent {
+  type: 'play' | 'pause' | 'seek';
+  time: number;
+  seq: number;
+  by?: string;
+}
+
 export interface CommentItem {
   id: string;
   videoId: string;

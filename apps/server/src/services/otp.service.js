@@ -7,6 +7,7 @@ import { otpEmail, sendBrevoEmail } from './email.service.js';
 
 const OTP_TTL_MS = 10 * 60 * 1000;
 const MAX_ATTEMPTS = 5;
+const MAX_RESENDS = 3;
 
 export function generateOtpCode() {
   return String(crypto.randomInt(0, 1_000_000)).padStart(6, '0');
@@ -55,10 +56,16 @@ async function deliverOtp({ user, code, channel, context }) {
 }
 
 export async function createOrReuseChallenge({ user, context, ipHash }) {
+  // A challenge belongs to the context that requested it; reusing one from a
+  // different device/IP would either lock out the real user or trust the wrong context.
   const active = await OtpChallenge.findOne({
     userId: user._id,
     consumedAt: null,
     expiresAt: { $gt: new Date() },
+    attempts: { $lt: MAX_ATTEMPTS },
+    resendCount: { $lt: MAX_RESENDS },
+    'context.deviceHash': context.deviceHash,
+    ipHash,
   }).sort({ createdAt: -1 });
 
   if (active) return { challenge: active, created: false };
@@ -70,6 +77,7 @@ export async function createOrReuseChallenge({ user, context, ipHash }) {
     target: maskedTarget(user, channel),
     codeHash: 'pending',
     attempts: 0,
+    resendCount: 0,
     context,
     ipHash,
     expiresAt: new Date(Date.now() + OTP_TTL_MS),
@@ -98,7 +106,7 @@ export async function createOrReuseChallenge({ user, context, ipHash }) {
 }
 
 export async function resendChallenge(challenge, user, context) {
-  if (challenge.attempts >= MAX_ATTEMPTS) {
+  if (challenge.attempts >= MAX_ATTEMPTS || challenge.resendCount >= MAX_RESENDS) {
     const error = new Error('OTP attempts exhausted. Please request a fresh verification.');
     error.statusCode = 429;
     error.code = 'OTP_ATTEMPTS_EXHAUSTED';
@@ -107,7 +115,8 @@ export async function resendChallenge(challenge, user, context) {
 
   const code = generateOtpCode();
   challenge.codeHash = hashChallengeCode(challenge._id.toString(), code);
-  challenge.attempts = 0;
+  // Resends issue a fresh code, but never restore spent guesses.
+  challenge.resendCount = (challenge.resendCount || 0) + 1;
   challenge.expiresAt = new Date(Date.now() + OTP_TTL_MS);
   await challenge.save();
 

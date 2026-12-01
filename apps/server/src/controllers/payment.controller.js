@@ -60,48 +60,90 @@ export const createOrder = asyncHandler(async (req, res) => {
   );
 });
 
-async function fulfillPayment({ orderId, paymentId, signature, userId, raw }) {
+async function fulfillPayment({
+  orderId,
+  paymentId,
+  signature,
+  userId,
+  raw,
+  expectedAmountPaise,
+  expectedCurrency,
+}) {
   if (!orderId) throw ApiError.badRequest('Missing Razorpay order id');
 
-  const invoiceNumber = `YT-${new Date().getFullYear()}-${String(orderId).slice(-12).toUpperCase()}`;
-  const update = {
-    $set: {
-      status: 'captured',
-      invoiceNumber,
-      signature: signature || '',
-      raw: raw || {},
-    },
-  };
-  if (paymentId) update.$set.paymentId = paymentId;
-
-  let payment = null;
-  try {
-    payment = await Payment.findOneAndUpdate(
-      { orderId, status: { $ne: 'captured' } },
-      update,
-      { new: true },
-    );
-  } catch (error) {
-    if (error?.code !== 11000) throw error;
-  }
-
-  if (!payment) payment = await Payment.findOne({ orderId });
+  // Load and authorize before any state mutation: a validly signed foreign
+  // order must never be flipped to captured by the requester.
+  const payment = await Payment.findOne({ orderId });
   if (!payment) throw ApiError.notFound('No pending payment found for this order');
 
   if (userId && payment.userId.toString() !== userId.toString()) {
     throw ApiError.forbidden('This payment order belongs to another account', 'PAYMENT_OWNER_MISMATCH');
   }
 
-  if (payment.status !== 'captured') {
-    payment.status = 'captured';
-    await payment.save();
+  if (
+    expectedAmountPaise != null &&
+    Number.isFinite(Number(expectedAmountPaise)) &&
+    Number(expectedAmountPaise) !== payment.amount * 100
+  ) {
+    throw ApiError.badRequest('Payment amount does not match this order');
+  }
+  if (
+    expectedCurrency &&
+    String(expectedCurrency).toUpperCase() !== String(payment.currency).toUpperCase()
+  ) {
+    throw ApiError.badRequest('Payment currency does not match this order');
   }
 
-  const planExpiresAt = new Date(Date.now() + PLAN_VALIDITY_DAYS * 24 * 60 * 60 * 1000);
-  await User.updateOne(
-    { _id: payment.userId },
-    { $set: { plan: payment.plan, planExpiresAt } },
-  );
+  const alreadyCaptured = payment.status === 'captured';
+  const invoiceNumber = payment.invoiceNumber || `YT-${new Date().getFullYear()}-${String(orderId).slice(-12).toUpperCase()}`;
+  const update = { $set: { status: 'captured', invoiceNumber } };
+
+  if (signature && !payment.signature) update.$set.signature = signature;
+  if (paymentId && !payment.paymentId) update.$set.paymentId = paymentId;
+  if (raw && !payment.raw?.event) update.$set.raw = raw;
+
+  let planExpiresAt = payment.planExpiresAt || null;
+  if (!alreadyCaptured) {
+    planExpiresAt = new Date(Date.now() + PLAN_VALIDITY_DAYS * 24 * 60 * 60 * 1000);
+    update.$set.planExpiresAt = planExpiresAt;
+    update.$set.fulfilledAt = new Date();
+  }
+
+  if (!alreadyCaptured) {
+    try {
+      await Payment.updateOne(
+        { _id: payment._id, status: { $ne: 'captured' } },
+        update,
+      );
+    } catch (error) {
+      if (error?.code !== 11000) throw error;
+    }
+  }
+
+  payment.status = 'captured';
+  payment.invoiceNumber = invoiceNumber;
+  if (signature && !payment.signature) payment.signature = signature;
+  if (paymentId && !payment.paymentId) payment.paymentId = paymentId;
+  if (raw && !payment.raw?.event) payment.raw = raw;
+  if (!alreadyCaptured) {
+    payment.planExpiresAt = planExpiresAt;
+    payment.fulfilledAt = update.$set.fulfilledAt;
+  }
+
+  if (!alreadyCaptured) {
+    await User.updateOne(
+      { _id: payment.userId },
+      { $set: { plan: payment.plan, planExpiresAt } },
+    );
+  } else if (!payment.planExpiresAt) {
+    // Backfill from the user only for legacy rows; never extend an old order.
+    const existing = await User.findById(payment.userId).lean();
+    if (existing?.planExpiresAt) {
+      payment.planExpiresAt = existing.planExpiresAt;
+      await payment.save();
+      planExpiresAt = existing.planExpiresAt;
+    }
+  }
 
   if (!payment.emailSent) {
     const user = await User.findById(payment.userId).lean();
@@ -132,6 +174,7 @@ async function fulfillPayment({ orderId, paymentId, signature, userId, raw }) {
     amountINR: payment.amount,
     paymentId: payment.paymentId,
     planExpiresAt,
+    alreadyFulfilled: alreadyCaptured,
   };
 }
 
@@ -149,11 +192,25 @@ export const verifyPayment = asyncHandler(async (req, res) => {
     throw ApiError.badRequest('Payment signature verification failed', null);
   }
 
+  // The HMAC already proves ownership of the checkout response; fetching the
+  // payment additionally blocks replay of an order that was never captured.
+  let remotePayment = null;
+  try {
+    remotePayment = await createRazorpayClient().payments.fetch(razorpay_payment_id);
+  } catch (error) {
+    logger.warn('Razorpay payment fetch failed', { orderId: razorpay_order_id, error: error.message });
+  }
+  if (remotePayment && remotePayment.status !== 'captured') {
+    throw ApiError.badRequest('Payment has not been captured');
+  }
+
   const result = await fulfillPayment({
     orderId: razorpay_order_id,
     paymentId: razorpay_payment_id,
     signature: razorpay_signature,
     userId: req.user._id,
+    expectedAmountPaise: remotePayment?.amount,
+    expectedCurrency: remotePayment?.currency,
   });
 
   const user = await User.findById(req.user._id);
@@ -180,16 +237,37 @@ export const razorpayWebhook = asyncHandler(async (req, res) => {
   const orderEntity = event?.payload?.order?.entity || null;
   const orderId = paymentEntity?.order_id || orderEntity?.id;
   const paymentId = paymentEntity?.id || null;
+  const amountPaise = paymentEntity?.amount ?? orderEntity?.amount_paid ?? orderEntity?.amount;
+  const currency = paymentEntity?.currency || orderEntity?.currency;
 
-  if (orderId) {
-    if (event.event === 'payment.captured' || event.event === 'order.paid') {
-      await fulfillPayment({ orderId, paymentId, raw: event });
-    } else if (event.event === 'payment.failed') {
-      await Payment.updateOne(
-        { orderId },
-        { $set: { status: 'failed', raw: event } },
-      );
+  if (!orderId) {
+    return success(res, { received: false, reason: 'NO_ORDER_ID' }, 'Webhook ignored');
+  }
+
+  if (event.event === 'payment.captured' || event.event === 'order.paid') {
+    const captured = paymentEntity
+      ? paymentEntity.status === 'captured'
+      : orderEntity?.status === 'paid';
+    if (!captured) {
+      return success(res, { received: false, reason: 'NOT_CAPTURED' }, 'Webhook ignored');
     }
+
+    await fulfillPayment({
+      orderId,
+      paymentId,
+      raw: event,
+      expectedAmountPaise: amountPaise,
+      expectedCurrency: currency,
+    });
+  } else if (event.event === 'payment.failed') {
+    if (paymentEntity && paymentEntity.status !== 'failed') {
+      return success(res, { received: false, reason: 'NOT_FAILED' }, 'Webhook ignored');
+    }
+    // Never let a late failure event overwrite a fulfilled order.
+    await Payment.updateOne(
+      { orderId, status: { $ne: 'captured' } },
+      { $set: { status: 'failed', raw: event } },
+    );
   }
 
   return success(res, { received: true }, 'Webhook processed');

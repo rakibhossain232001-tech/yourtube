@@ -15,6 +15,11 @@ export const saveVideoSchema = z.object({
   downloadable: z.boolean().default(true),
   language: z.string().regex(/^[a-z]{2,5}(-[A-Z]{2})?$/i).default('en'),
   tags: z.array(z.string().max(40)).max(10).optional().default([]),
+  fileName: z.string().trim().min(1).max(180),
+  contentType: z.string().regex(/^video\//, 'Only video files are allowed'),
+  sizeBytes: z.coerce.number().int().positive().max(2 * 1024 * 1024 * 1024),
+  expiresAt: z.coerce.number().int().positive(),
+  uploadTicket: z.string().min(1),
 });
 
 export const updateVideoSchema = z.object({

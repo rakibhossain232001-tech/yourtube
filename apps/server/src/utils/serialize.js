@@ -1,5 +1,5 @@
 import { maskPhone } from './privacy.js';
-import { effectivePlanId } from '../services/plan.service.js';
+import { canAccessVideo, effectivePlanId } from '../services/plan.service.js';
 import { istDateKey } from './time.js';
 
 function mapToObject(value) {
@@ -45,12 +45,14 @@ export function serializeVideo(video, viewer) {
   const ownerId = video.uploadedBy?._id?.toString?.() || video.uploadedBy?.toString?.();
   const likes = video.likes || [];
   const likedVideos = viewer?.likedVideos || [];
+  const canAccess = canAccessVideo(viewer, video);
   return {
     id: video._id?.toString(),
     title: video.title,
     description: video.description,
     thumbnailUrl: video.thumbnailUrl,
-    secureUrl: video.secureUrl,
+    canAccess,
+    secureUrl: canAccess ? video.secureUrl : '',
     durationSeconds: video.durationSeconds,
     format: video.format,
     language: video.language,

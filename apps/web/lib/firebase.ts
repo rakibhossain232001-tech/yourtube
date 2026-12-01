@@ -10,6 +10,15 @@ const firebaseConfig = {
   appId: process.env.NEXT_PUBLIC_FIREBASE_APP_ID,
 };
 
+export function isFirebaseConfigured() {
+  return Boolean(
+    firebaseConfig.apiKey &&
+      firebaseConfig.authDomain &&
+      firebaseConfig.projectId &&
+      firebaseConfig.appId,
+  );
+}
+
 export const firebaseApp = getApps().length ? getApp() : initializeApp(firebaseConfig);
 
 /**
@@ -17,6 +26,9 @@ export const firebaseApp = getApps().length ? getApp() : initializeApp(firebaseC
  * Next.js server prerendering. Call this only from client effects/handlers.
  */
 export function getFirebaseAuth(): Auth {
+  if (!isFirebaseConfigured()) {
+    throw new Error('Firebase authentication is not configured for this deployment');
+  }
   return getAuth(firebaseApp);
 }
 

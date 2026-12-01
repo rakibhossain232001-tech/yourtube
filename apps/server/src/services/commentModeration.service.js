@@ -29,9 +29,16 @@ export function analyzeComment(rawText) {
 
   const flags = [];
   const lower = text.toLowerCase();
+  // Heuristics below are tuned for Latin scripts. Many Indic scripts repeat
+  // glyphs or use punctuation heavily, so do not hard-block those patterns.
+  const usesLatinLetters = /[A-Za-z]/.test(text);
 
   if (abusivePatterns.some((pattern) => pattern.test(lower))) flags.push('ABUSIVE_LANGUAGE');
-  if (EMAIL_OR_URL.test(text) || REPEATED_WORD.test(text) || lower.length > 40 && new Set(lower.replace(/\s/g, '')).size <= 4) {
+  if (
+    EMAIL_OR_URL.test(text) ||
+    (usesLatinLetters && REPEATED_WORD.test(text)) ||
+    (usesLatinLetters && lower.length > 40 && new Set(lower.replace(/\s/g, '')).size <= 4)
+  ) {
     flags.push('SPAM_PATTERN');
   }
 
@@ -40,7 +47,11 @@ export function analyzeComment(rawText) {
   const repeatedSpecial =
     SPECIAL_CHARACTER_SINGLE.test(text) &&
     /([!@#$%^&*()_+\-=[\]{};':"\\|,.<>/?~`])\1{3,}/.test(text);
-  if ((text.length >= 8 && specialRatio >= 0.4) || repeatedSpecial || REPEATED_CHARACTER.test(text)) {
+  if (
+    (usesLatinLetters && text.length >= 8 && specialRatio >= 0.4) ||
+    repeatedSpecial ||
+    (usesLatinLetters && REPEATED_CHARACTER.test(text))
+  ) {
     flags.push('SPECIAL_CHARACTER_SPAM');
   }
 

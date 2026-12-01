@@ -3,18 +3,19 @@ services:
     name: yourtube-api
     runtime: node
     plan: free
-    buildCommand: npm install
+    buildCommand: npm ci
     startCommand: npm run start -w yourtube-server
     healthCheckPath: /health
     envVars:
       - key: NODE_ENV
         value: production
+      - key: NODE_VERSION
+        value: "24"
       - key: PORT
         value: 10000
       - key: TRUST_PROXY
         value: "true"
-      - key: APP_BASE_URL
-        sync: false
+      # Must be the exact Vercel origin (scheme://host), never "*".
       - key: CLIENT_ORIGIN
         sync: false
       - key: MONGODB_URI
@@ -33,8 +34,11 @@ services:
         sync: false
       - key: CLOUDINARY_VIDEO_FOLDER
         value: yourtube/videos
+      # Required in production: enables short-lived signed download URLs.
       - key: CLOUDINARY_AUTH_TOKEN_SECRET
         sync: false
+      - key: CLOUDINARY_DOWNLOAD_TOKEN_TTL
+        value: "600"
       - key: BREVO_API_KEY
         sync: false
       - key: BREVO_SENDER_EMAIL
@@ -47,9 +51,16 @@ services:
         sync: false
       - key: RAZORPAY_KEY_SECRET
         sync: false
+      # Recommended in production; the client verify endpoint alone cannot
+      # fulfill payments abandoned after checkout closes.
       - key: RAZORPAY_WEBHOOK_SECRET
         sync: false
       - key: DEVICE_HASH_SECRET
+        sync: false
+      - key: TRUST_LOCATION_HEADERS
+        value: "false"
+      # Required only when TRUST_LOCATION_HEADERS=true.
+      - key: LOCATION_HEADER_SECRET
         sync: false
       - key: IP_GEOLOCATION_URL
         sync: false
@@ -67,3 +78,9 @@ services:
         sync: false
       - key: TURN_SECRET
         sync: false
+      - key: DOWNLOAD_REFRESH_RATE_LIMIT_MAX
+        value: "10"
+      - key: TRANSLATION_RATE_LIMIT_MAX
+        value: "20"
+      - key: WEBHOOK_RATE_LIMIT_MAX
+        value: "60"

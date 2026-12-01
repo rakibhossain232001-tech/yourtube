@@ -5,11 +5,12 @@ import cookieParser from 'cookie-parser';
 import mongoose from 'mongoose';
 
 import { env } from './config/env.js';
-import { apiLimiter } from './middleware/rateLimit.js';
+import { apiLimiter, webhookLimiter } from './middleware/rateLimit.js';
 import { authenticate, optionalAuthenticate } from './middleware/auth.js';
 import { requireTrustedContext } from './middleware/trustedContext.js';
 import { errorHandler, notFoundHandler } from './middleware/error.js';
 import { getPlans, razorpayWebhook } from './controllers/payment.controller.js';
+import { isTranslationConfigured } from './services/translation.service.js';
 
 import authRoutes from './routes/auth.routes.js';
 import userRoutes from './routes/user.routes.js';
@@ -36,7 +37,16 @@ app.use(
     origin: env.CLIENT_ORIGIN.length ? env.CLIENT_ORIGIN : false,
     credentials: true,
     methods: ['GET', 'POST', 'PATCH', 'PUT', 'DELETE', 'OPTIONS'],
-    allowedHeaders: ['Content-Type', 'Authorization', 'X-Device-Id', 'X-Device-Label', 'X-City', 'X-State', 'X-Country'],
+    allowedHeaders: [
+      'Content-Type',
+      'Authorization',
+      'X-Device-Id',
+      'X-Device-Label',
+      'X-City',
+      'X-State',
+      'X-Country',
+      'X-Location-Signature',
+    ],
   }),
 );
 
@@ -52,9 +62,10 @@ app.use(
 app.use(cookieParser());
 
 app.get('/health', (_req, res) => {
-  res.status(200).json({
-    success: true,
-    status: mongoose.connection.readyState === 1 ? 'ok' : 'degraded',
+  const ready = mongoose.connection.readyState === 1;
+  res.status(ready ? 200 : 503).json({
+    success: ready,
+    status: ready ? 'ok' : 'degraded',
     dbState: mongoose.connection.readyState,
     uptime: process.uptime(),
   });
@@ -62,7 +73,10 @@ app.get('/health', (_req, res) => {
 
 // Public endpoints and provider callbacks must not be blocked by login/OTP.
 app.get('/api/v1/plans', getPlans);
-app.post('/api/v1/payments/webhook', razorpayWebhook);
+app.get('/api/v1/translation-config', (_req, res) => {
+  res.json({ success: true, data: { enabled: isTranslationConfigured() } });
+});
+app.post('/api/v1/payments/webhook', webhookLimiter, razorpayWebhook);
 
 app.use('/api/v1', apiLimiter);
 

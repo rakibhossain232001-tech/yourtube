@@ -1,0 +1,5 @@
+{
+  "installCommand": "npm ci --prefix ../..",
+  "buildCommand": "npm --prefix ../.. run build -w yourtube-web",
+  "outputDirectory": ".next"
+}

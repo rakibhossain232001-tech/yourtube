@@ -12,9 +12,22 @@ export const metadata: Metadata = {
   description: 'Watch, upload, comment, download, and host watch parties.',
 };
 
+const themeBootstrap = `
+try {
+  var saved = window.localStorage.getItem('yourtube_theme');
+  if (saved === 'light' || saved === 'dark') {
+    document.documentElement.dataset.theme = saved;
+    document.documentElement.style.colorScheme = saved;
+  }
+} catch (e) {}
+`;
+
 export default function RootLayout({ children }: { children: ReactNode }) {
   return (
     <html lang="en" data-theme="dark" suppressHydrationWarning>
+      <head>
+        <script dangerouslySetInnerHTML={{ __html: themeBootstrap }} />
+      </head>
       <body>
         <AuthProvider>
           <ThemeProvider>

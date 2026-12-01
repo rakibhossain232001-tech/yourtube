@@ -11,5 +11,6 @@ apps/server/.env
 apps/web/.env.local
 *firebase-adminsdk*.json
 *service-account*.json
+*.tsbuildinfo
 .DS_Store
 Thumbs.db

@@ -23,9 +23,10 @@ export const downloadVideo = asyncHandler(async (req, res) => {
   const dateKey = istDateKey(new Date());
   const quota = await consumeDownloadQuota(req.user, dateKey);
   const context = req.loginContext || {};
-  const signed = buildDownloadUrl(video);
 
   try {
+    // Build the URL inside the guarded block so signing failures refund quota.
+    const signed = buildDownloadUrl(video);
     const download = await Download.create({
       userId: req.user._id,
       videoId: video._id,
@@ -91,8 +92,17 @@ export const refreshDownloadUrl = asyncHandler(async (req, res) => {
   const download = await Download.findOne({ _id: req.params.id, userId: req.user._id });
   if (!download) throw ApiError.notFound('Download record not found');
 
-  const video = await Video.findById(download.videoId);
+  const video = await Video.findOne({ _id: download.videoId, status: 'ready' });
   if (!video) throw ApiError.notFound('Video no longer exists');
+
+  if (!canAccessVideo(req.user, video)) {
+    throw ApiError.forbidden('Upgrade your plan to refresh this download', 'PLAN_REQUIRED', {
+      requiredPlan: video.planRequired,
+    });
+  }
+  if (!video.downloadable) {
+    throw ApiError.forbidden('The uploader has disabled downloads for this video', 'DOWNLOAD_DISABLED');
+  }
 
   const signed = buildDownloadUrl(video);
   download.downloadUrl = signed.url;

@@ -76,6 +76,12 @@ export function effectivePlan(user) {
 export function canAccessVideo(user, video) {
   const required = video?.planRequired || 'free';
   if (required === 'free') return true;
+
+  const viewerId = user?._id?.toString?.() || user?.id?.toString?.() || user?.toString?.();
+  const ownerId = video?.uploadedBy?._id?.toString?.() || video?.uploadedBy?.toString?.();
+  if (viewerId && ownerId && viewerId === ownerId) return true;
+  if (['moderator', 'admin'].includes(user?.role)) return true;
+
   return planRank(effectivePlanId(user)) >= planRank(required);
 }
 

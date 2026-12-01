@@ -57,8 +57,16 @@ export function formatDuration(seconds = 0) {
   return `${minutes}:${String(secs).padStart(2, '0')}`;
 }
 
+const countFormatter = new Intl.NumberFormat('en-IN');
+
+export function formatCount(value: number) {
+  return Number.isFinite(value) ? countFormatter.format(value) : '0';
+}
+
 export function formatRelativeTime(iso: string) {
-  const delta = Date.now() - new Date(iso).getTime();
+  const timestamp = new Date(iso).getTime();
+  if (!Number.isFinite(timestamp)) return 'date unavailable';
+  const delta = Date.now() - timestamp;
   const minutes = Math.floor(delta / 60000);
   if (minutes < 1) return 'just now';
   if (minutes < 60) return `${minutes}m ago`;
@@ -66,5 +74,5 @@ export function formatRelativeTime(iso: string) {
   if (hours < 24) return `${hours}h ago`;
   const days = Math.floor(hours / 24);
   if (days < 30) return `${days}d ago`;
-  return new Date(iso).toLocaleDateString();
+  return new Date(timestamp).toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric' });
 }

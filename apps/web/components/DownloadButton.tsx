@@ -32,8 +32,13 @@ export function DownloadButton({
     try {
       const data = await api<DownloadResponse>(`/videos/${videoId}/download`, { method: 'POST' });
       setRemaining(data.remainingToday);
+      const url = data.download.downloadUrl;
+      const parsed = new URL(url, window.location.origin);
+      if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') {
+        throw new Error('Download URL is not safe');
+      }
       const anchor = document.createElement('a');
-      anchor.href = data.download.downloadUrl;
+      anchor.href = url;
       anchor.download = data.download.title || 'video';
       anchor.rel = 'noopener noreferrer';
       document.body.appendChild(anchor);

@@ -7,7 +7,7 @@
   "scripts": {
     "dev": "nodemon src/index.js",
     "start": "node src/index.js",
-    "test": "node --test tests/**/*.test.js"
+    "test": "node --test tests"
   },
   "dependencies": {
     "cloudinary": "^2.4.0",
@@ -26,5 +26,8 @@
   },
   "devDependencies": {
     "nodemon": "^3.1.7"
+  },
+  "engines": {
+    "node": ">=24 <25"
   }
 }

@@ -8,8 +8,8 @@ import { DownloadButton } from '@/components/DownloadButton';
 import { VideoPlayer } from '@/components/VideoPlayer';
 import { WatchParty } from '@/components/WatchParty';
 import { useApi, useAuth } from '@/components/AuthProvider';
-import { ApiClientError, apiFetch } from '@/lib/api';
-import { formatDuration, formatRelativeTime } from '@/lib/plans';
+import { optionalAuthedFetch } from '@/lib/api';
+import { formatCount, formatDuration, formatRelativeTime } from '@/lib/plans';
 import type { Video } from '@/lib/types';
 
 export default function WatchPage() {
@@ -29,10 +29,13 @@ export default function WatchPage() {
   const [editDownloadable, setEditDownloadable] = useState(true);
 
   const load = useCallback(async () => {
+    setVideo(null);
+    setRelated([]);
+    setError('');
     try {
       const [videoData, feedData] = await Promise.all([
-        apiFetch<{ video: Video }>(`/videos/${videoId}`),
-        apiFetch<{ videos: Video[] }>('/videos?limit=20'),
+        optionalAuthedFetch<{ video: Video }>(`/videos/${videoId}`),
+        optionalAuthedFetch<{ videos: Video[] }>('/videos?limit=20'),
       ]);
       setVideo(videoData.video);
       setEditTitle(videoData.video.title);
@@ -40,13 +43,14 @@ export default function WatchPage() {
       setEditPlan(videoData.video.planRequired);
       setEditDownloadable(videoData.video.downloadable);
       setRelated(feedData.videos.filter((item) => item.id !== videoId));
-      apiFetch(`/videos/${videoId}/view`, { method: 'POST' }).catch(() => undefined);
-      setError('');
+      if (videoData.video.canAccess !== false) {
+        optionalAuthedFetch(`/videos/${videoId}/view`, { method: 'POST' }).catch(() => undefined);
+      }
     } catch (reason) {
       const err = reason as { message?: string };
       setError(err.message || 'Could not load video');
     }
-  }, [videoId]);
+  }, [videoId, firebaseUser?.uid]);
 
   useEffect(() => {
     void load();
@@ -54,7 +58,7 @@ export default function WatchPage() {
 
   async function toggleLike() {
     if (!firebaseUser) {
-      router.push('/login');
+      router.push(`/login?next=${encodeURIComponent(`/watch/${videoId}`)}`);
       return;
     }
     try {
@@ -73,7 +77,7 @@ export default function WatchPage() {
         method: 'PATCH',
         body: { title: editTitle, description: editDescription, planRequired: editPlan, downloadable: editDownloadable },
       });
-      setVideo(data.video);
+      setVideo((current) => (current ? { ...current, ...data.video } : data.video));
       setEditMode(false);
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : 'Could not update video');
@@ -130,7 +134,7 @@ export default function WatchPage() {
               <div className="avatar">{video.ownerName?.slice(0, 1).toUpperCase() || 'Y'}</div>
               <div>
                 <div className="yt-channel-name">{video.ownerName || 'YourTube creator'}</div>
-                <div className="muted fine-print">{video.views.toLocaleString()} views · {formatRelativeTime(video.createdAt)}</div>
+                <div className="muted fine-print" suppressHydrationWarning>{formatCount(video.views)} views · {formatRelativeTime(video.createdAt)}</div>
               </div>
             </div>
             <div className="row gap wrap">
@@ -143,8 +147,8 @@ export default function WatchPage() {
 
           <div className="yt-description-box">
             <div className="row gap wrap muted fine-print">
-              <strong>{video.views.toLocaleString()} views</strong>
-              <span>{formatRelativeTime(video.createdAt)}</span>
+              <strong>{formatCount(video.views)} views</strong>
+              <span suppressHydrationWarning>{formatRelativeTime(video.createdAt)}</span>
               <span>{formatDuration(video.durationSeconds)}</span>
               <span className="badge">{video.language}</span>
               {video.planRequired !== 'free' ? <span className="badge warning">{video.planRequired}</span> : null}
@@ -200,7 +204,7 @@ export default function WatchPage() {
                 <div className="related-meta">
                   <strong>{item.title}</strong>
                   <span className="muted fine-print">{item.ownerName}</span>
-                  <span className="muted fine-print">{item.views.toLocaleString()} views · {formatRelativeTime(item.createdAt)}</span>
+                  <span className="muted fine-print" suppressHydrationWarning>{formatCount(item.views)} views · {formatRelativeTime(item.createdAt)}</span>
                 </div>
               </a>
             ))}

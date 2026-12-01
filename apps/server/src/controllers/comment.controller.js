@@ -7,6 +7,8 @@ import { translateText } from '../services/translation.service.js';
 import { canAccessVideo } from '../services/plan.service.js';
 import { sendBrevoEmail, reportNotificationEmail } from '../services/email.service.js';
 import { env } from '../config/env.js';
+
+const MAX_TRANSLATIONS_PER_PAGE = 10;
 import Comment from '../models/Comment.js';
 import Report from '../models/Report.js';
 import Video from '../models/Video.js';
@@ -98,9 +100,20 @@ export const listComments = asyncHandler(async (req, res) => {
     Comment.countDocuments(filter),
   ]);
 
+  let translatedCount = 0;
   const shaped = await Promise.all(
     comments.map(async (comment) => {
-      const { translation, unavailable } = lang && req.user ? await cachedTranslation(comment, lang) : { translation: null, unavailable: Boolean(lang) };
+      const needsTranslation = Boolean(lang && lang !== comment.language);
+      let translation = null;
+      let unavailable = Boolean(lang && needsTranslation);
+
+      if (needsTranslation && translatedCount < MAX_TRANSLATIONS_PER_PAGE) {
+        const result = await cachedTranslation(comment, lang);
+        translation = result.translation;
+        unavailable = result.unavailable;
+        translatedCount += 1;
+      }
+
       return serializeComment(comment, req.user?._id, translation, unavailable);
     }),
   );
@@ -109,7 +122,13 @@ export const listComments = asyncHandler(async (req, res) => {
     res,
     { comments: shaped },
     'Comments loaded',
-    { page, limit, total, pages: Math.ceil(total / limit) },
+    {
+      page,
+      limit,
+      total,
+      pages: Math.ceil(total / limit),
+      translationLimited: Boolean(lang && translatedCount >= MAX_TRANSLATIONS_PER_PAGE),
+    },
   );
 });
 

@@ -2,9 +2,17 @@ import { getFirebaseAuth } from './firebase';
 import type { ApiErrorShape } from './types';
 
 export const API_BASE = (process.env.NEXT_PUBLIC_API_URL || 'http://localhost:4000/api/v1').replace(/\/$/, '');
-export const SOCKET_URL = (
-  process.env.NEXT_PUBLIC_SOCKET_URL || API_BASE.replace(/\/api\/v1$/, '')
-).replace(/\/$/, '');
+
+function socketBase() {
+  if (process.env.NEXT_PUBLIC_SOCKET_URL) return process.env.NEXT_PUBLIC_SOCKET_URL.replace(/\/$/, '');
+  try {
+    return new URL(API_BASE).origin;
+  } catch {
+    return '';
+  }
+}
+
+export const SOCKET_URL = socketBase();
 
 export class ApiClientError extends Error {
   status: number;
@@ -67,14 +75,44 @@ export async function authedFetch<T>(path: string, options: ApiOptions = {}): Pr
   return apiFetch<T>(path, { ...options, token });
 }
 
+/**
+ * Sends the Firebase token when available but still allows anonymous access.
+ * Used for public video/comment routes that gain owner/like/history context
+ * once the viewer signs in.
+ */
+export async function optionalAuthedFetch<T>(path: string, options: ApiOptions = {}): Promise<T> {
+  let token: string | undefined;
+  if (typeof window !== 'undefined') {
+    try {
+      const user = getFirebaseAuth().currentUser;
+      if (user) token = await user.getIdToken();
+    } catch {
+      // Ignore auth initialization errors; the request proceeds anonymously.
+    }
+  }
+  return apiFetch<T>(path, { ...options, token });
+}
+
 const DEVICE_STORAGE_KEY = 'yourtube_device_id';
+let memoryDeviceId = '';
+
+function createDeviceId() {
+  if (typeof globalThis.crypto?.randomUUID === 'function') return globalThis.crypto.randomUUID();
+  return `dev-${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}`;
+}
 
 export function getOrCreateDeviceId() {
   if (typeof window === 'undefined') return 'server';
-  let id = window.localStorage.getItem(DEVICE_STORAGE_KEY);
-  if (!id) {
-    id = crypto.randomUUID();
-    window.localStorage.setItem(DEVICE_STORAGE_KEY, id);
+  try {
+    let id = window.localStorage.getItem(DEVICE_STORAGE_KEY);
+    if (!id) {
+      id = createDeviceId();
+      window.localStorage.setItem(DEVICE_STORAGE_KEY, id);
+    }
+    return id;
+  } catch {
+    // Private mode or blocked storage must not break API calls.
+    memoryDeviceId ||= createDeviceId();
+    return memoryDeviceId;
   }
-  return id;
 }

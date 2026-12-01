@@ -3,7 +3,6 @@ import dotenv from 'dotenv';
 import { z } from 'zod';
 
 dotenv.config({ path: fileURLToPath(new URL('../../.env', import.meta.url)) });
-dotenv.config({ path: fileURLToPath(new URL('../.env', import.meta.url)) });
 dotenv.config();
 
 const commaList = z
@@ -28,6 +27,7 @@ const booleanFlag = (defaultValue = false) =>
 
 const schema = z.object({
   NODE_ENV: z.enum(['development', 'test', 'production']).default('development'),
+  LOG_LEVEL: z.enum(['debug', 'info', 'warn', 'error']).default('info'),
   PORT: z.coerce.number().int().positive().default(4000),
   APP_BASE_URL: z.string().url().default('http://localhost:3000'),
   CLIENT_ORIGIN: commaList.default('http://localhost:3000'),
@@ -38,6 +38,9 @@ const schema = z.object({
   AUTH_RATE_LIMIT_MAX: z.coerce.number().int().positive().default(20),
   OTP_RATE_LIMIT_MAX: z.coerce.number().int().positive().default(5),
   DOWNLOAD_RATE_LIMIT_MAX: z.coerce.number().int().positive().default(10),
+  DOWNLOAD_REFRESH_RATE_LIMIT_MAX: z.coerce.number().int().positive().default(10),
+  TRANSLATION_RATE_LIMIT_MAX: z.coerce.number().int().positive().default(20),
+  WEBHOOK_RATE_LIMIT_MAX: z.coerce.number().int().positive().default(60),
 
   MONGODB_URI: z.string().min(1).default('mongodb://127.0.0.1:27017/yourtube'),
 
@@ -95,6 +98,7 @@ export function validateRuntimeSecrets() {
     'CLOUDINARY_CLOUD_NAME',
     'CLOUDINARY_API_KEY',
     'CLOUDINARY_API_SECRET',
+    'CLOUDINARY_AUTH_TOKEN_SECRET',
     'BREVO_API_KEY',
     'BREVO_SENDER_EMAIL',
     'RAZORPAY_KEY_ID',
@@ -103,10 +107,43 @@ export function validateRuntimeSecrets() {
   ];
 
   const missing = required.filter((key) => !String(env[key] ?? '').trim());
+  if (!process.env.MONGODB_URI?.trim()) missing.push('MONGODB_URI');
+  if (!process.env.CLIENT_ORIGIN?.trim()) missing.push('CLIENT_ORIGIN');
   if (missing.length) {
-    throw new Error(`Missing required production configuration: ${missing.join(', ')}`);
+    throw new Error(`Missing required production configuration: ${[...new Set(missing)].join(', ')}`);
   }
+
+  for (const origin of env.CLIENT_ORIGIN) {
+    if (origin === '*') throw new Error('CLIENT_ORIGIN must not be "*" in production');
+    let parsed;
+    try {
+      parsed = new URL(origin);
+    } catch {
+      throw new Error(`CLIENT_ORIGIN entry is not a valid URL: ${origin}`);
+    }
+    if (!['http:', 'https:'].includes(parsed.protocol)) {
+      throw new Error(`CLIENT_ORIGIN entry must use http or https: ${origin}`);
+    }
+    if (['localhost', '127.0.0.1'].includes(parsed.hostname)) {
+      throw new Error(`CLIENT_ORIGIN must not point to localhost in production: ${origin}`);
+    }
+  }
+
   if (env.DEVICE_HASH_SECRET === 'dev-only-device-hash-secret-change-me') {
     throw new Error('DEVICE_HASH_SECRET must be changed in production');
+  }
+  if (env.TRUST_LOCATION_HEADERS && !env.LOCATION_HEADER_SECRET) {
+    throw new Error('LOCATION_HEADER_SECRET is required when TRUST_LOCATION_HEADERS is enabled');
+  }
+  if (env.TRANSLATE_PROVIDER === 'libretranslate') {
+    let parsed;
+    try {
+      parsed = new URL(env.TRANSLATE_API_URL);
+    } catch {
+      throw new Error('TRANSLATE_API_URL must be a valid URL when libretranslate is enabled');
+    }
+    if (['localhost', '127.0.0.1'].includes(parsed.hostname)) {
+      throw new Error('TRANSLATE_API_URL must not point to localhost in production');
+    }
   }
 }

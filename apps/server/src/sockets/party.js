@@ -11,6 +11,8 @@ import { logger } from '../utils/logger.js';
 
 /** partyId -> Map<socketId, participant> */
 const rooms = new Map();
+/** partyId -> last host playback command, used to sync late joiners. */
+const syncStates = new Map();
 
 function roomMap(partyId) {
   if (!rooms.has(partyId)) rooms.set(partyId, new Map());
@@ -23,6 +25,21 @@ function participantList(partyId) {
 
 function inRoom(socketId, partyId) {
   return Boolean(roomMap(partyId).has(socketId));
+}
+
+/** Small per-socket sliding-window guard for chat and WebRTC signaling floods. */
+function allowEvent(socket, event, max, windowMs) {
+  const limits = (socket.data.limits ||= new Map());
+  const now = Date.now();
+  const bucket = limits.get(event) || { start: now, count: 0 };
+  if (now - bucket.start >= windowMs) {
+    bucket.start = now;
+    bucket.count = 0;
+  }
+  if (bucket.count >= max) return false;
+  bucket.count += 1;
+  limits.set(event, bucket);
+  return true;
 }
 
 async function leaveRoom(socket, io, reason = 'left') {
@@ -40,10 +57,18 @@ async function leaveRoom(socket, io, reason = 'left') {
     io.to(partyId).emit('party:participants', participantList(partyId));
   }
 
-  if (map.size === 0) rooms.delete(partyId);
+  if (map.size === 0) {
+    rooms.delete(partyId);
+    syncStates.delete(partyId);
+  }
 }
 
 async function joinRoom(socket, io, payload, ack) {
+  if (!allowEvent(socket, 'join', 10, 60_000)) {
+    ack?.({ ok: false, error: 'Too many join attempts. Try again shortly.' });
+    return;
+  }
+
   const partyId = String(payload?.partyId || '').trim();
   if (!/^[a-f\d]{24}$/i.test(partyId)) {
     ack?.({ ok: false, error: 'Invalid party id' });
@@ -57,7 +82,7 @@ async function joinRoom(socket, io, payload, ack) {
       return;
     }
 
-    const video = await Video.findById(party.videoId);
+    const video = await Video.findOne({ _id: party.videoId, status: 'ready' });
     const user = socket.data.user;
     if (!video || !canAccessVideo(user, video)) {
       ack?.({ ok: false, error: 'This party requires a higher plan', code: 'PLAN_REQUIRED' });
@@ -84,7 +109,12 @@ async function joinRoom(socket, io, payload, ack) {
     });
 
     io.to(partyId).emit('party:participants', participantList(partyId));
-    ack?.({ ok: true, participants: participantList(partyId), you: socket.id });
+    ack?.({
+      ok: true,
+      participants: participantList(partyId),
+      you: socket.id,
+      sync: syncStates.get(partyId) || null,
+    });
   } catch (error) {
     logger.error('Socket party join failed', { error: error.message });
     ack?.({ ok: false, error: 'Could not join party' });
@@ -92,6 +122,9 @@ async function joinRoom(socket, io, payload, ack) {
 }
 
 function forwardSignal(io, socket, event, payload) {
+  if (!allowEvent(socket, event, 100, 1000)) return;
+  if (JSON.stringify(payload || {}).length > 200_000) return;
+
   const partyId = socket.data.partyId;
   const to = String(payload?.to || '');
   if (!partyId || !inRoom(to, partyId)) return;
@@ -109,6 +142,7 @@ export function initPartySockets(httpServer) {
       origin: env.CLIENT_ORIGIN.length ? env.CLIENT_ORIGIN : false,
       credentials: true,
     },
+    maxHttpBufferSize: 256_000,
   });
 
   io.use(async (socket, next) => {
@@ -134,9 +168,9 @@ export function initPartySockets(httpServer) {
 
     socket.on('party:chat', (payload) => {
       const partyId = socket.data.partyId;
-      if (!partyId) return;
+      if (!partyId || !allowEvent(socket, 'chat', 5, 1000)) return;
 
-      const analysis = analyzeComment(payload?.text || '');
+      const analysis = analyzeComment(String(payload?.text || '').slice(0, env.MAX_COMMENT_LENGTH));
       if (analysis.blocked) {
         socket.emit('party:chat-error', { error: analysis.reason, flags: analysis.flags });
         return;
@@ -154,7 +188,7 @@ export function initPartySockets(httpServer) {
 
     socket.on('party:media-state', (payload = {}) => {
       const partyId = socket.data.partyId;
-      if (!partyId) return;
+      if (!partyId || !allowEvent(socket, 'media-state', 20, 1000)) return;
       const participant = roomMap(partyId).get(socket.id);
       if (!participant) return;
 
@@ -170,9 +204,29 @@ export function initPartySockets(httpServer) {
       });
     });
 
+    socket.on('party:sync', (payload = {}) => {
+      const partyId = socket.data.partyId;
+      if (!partyId || !allowEvent(socket, 'sync', 20, 1000)) return;
+      const participant = roomMap(partyId).get(socket.id);
+      if (!participant?.isHost) return;
+
+      const type = String(payload.type || '');
+      const time = Number(payload.time);
+      if (!['play', 'pause', 'seek'].includes(type) || !Number.isFinite(time) || time < 0) return;
+
+      const command = {
+        type,
+        time: Math.min(time, 24 * 60 * 60),
+        seq: Number.isFinite(Number(payload.seq)) ? Number(payload.seq) : Date.now(),
+        by: socket.id,
+      };
+      syncStates.set(partyId, command);
+      socket.to(partyId).emit('party:sync', command);
+    });
+
     socket.on('party:recording', (payload = {}) => {
       const partyId = socket.data.partyId;
-      if (!partyId) return;
+      if (!partyId || !allowEvent(socket, 'recording', 5, 10_000)) return;
       const participant = roomMap(partyId).get(socket.id);
       if (!participant?.isHost) return;
       socket.to(partyId).emit('party:recording', {

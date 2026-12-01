@@ -1,5 +1,7 @@
+import { env } from '../config/env.js';
+
 const levelOrder = { debug: 10, info: 20, warn: 30, error: 40 };
-const currentLevel = levelOrder[process.env.LOG_LEVEL?.toLowerCase()] ?? levelOrder.info;
+const currentLevel = levelOrder[env.LOG_LEVEL.toLowerCase()] ?? levelOrder.info;
 
 function log(level, message, meta) {
   if (levelOrder[level] < currentLevel) return;

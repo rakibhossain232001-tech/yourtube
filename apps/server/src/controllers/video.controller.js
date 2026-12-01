@@ -3,12 +3,33 @@ import { asyncHandler } from '../utils/asyncHandler.js';
 import { ApiError } from '../utils/apiError.js';
 import { success } from '../utils/apiResponse.js';
 import { serializeVideo } from '../utils/serialize.js';
+import { istDateKey } from '../utils/time.js';
 import { cloudinary, assertCloudinaryConfigured } from '../config/cloudinary.js';
 import { env } from '../config/env.js';
+import { hmac, safeHexEqual } from '../utils/privacy.js';
 import { verifyCloudinaryVideo } from '../services/download.service.js';
 import { PLAN_IDS, canAccessVideo, planRank } from '../services/plan.service.js';
 import Video from '../models/Video.js';
 import User from '../models/User.js';
+
+const UPLOAD_TICKET_TTL_MS = 15 * 60 * 1000;
+const VIEW_DEDUPE_TTL_MS = 24 * 60 * 60 * 1000;
+const viewedRecently = new Map();
+
+function shouldCountView(videoId, viewerKey, dateKey) {
+  const key = `${videoId}:${viewerKey}:${dateKey}`;
+  const now = Date.now();
+  const seenAt = viewedRecently.get(key);
+  if (seenAt && now - seenAt < VIEW_DEDUPE_TTL_MS) return false;
+
+  viewedRecently.set(key, now);
+  if (viewedRecently.size > 10_000) {
+    for (const [mapKey, timestamp] of viewedRecently) {
+      if (now - timestamp >= VIEW_DEDUPE_TTL_MS) viewedRecently.delete(mapKey);
+    }
+  }
+  return true;
+}
 
 function slugify(value) {
   return String(value)
@@ -23,11 +44,23 @@ export const createUploadSignature = asyncHandler(async (req, res) => {
 
   const { fileName, contentType, sizeBytes } = req.body;
   const timestamp = Math.floor(Date.now() / 1000);
+  const expiresAt = Date.now() + UPLOAD_TICKET_TTL_MS;
   const folder = env.CLOUDINARY_VIDEO_FOLDER.replace(/\/$/, '');
   const publicId = `${folder}/${Date.now()}-${crypto.randomUUID()}-${slugify(fileName)}`;
 
   const paramsToSign = { timestamp, folder, public_id: publicId };
   const signature = cloudinary.utils.generateSignature(paramsToSign);
+  const uploadTicket = hmac(
+    JSON.stringify({
+      userId: req.user._id.toString(),
+      fileName,
+      contentType,
+      sizeBytes: Number(sizeBytes),
+      publicId,
+      expiresAt,
+    }),
+    env.DEVICE_HASH_SECRET,
+  );
 
   return success(
     res,
@@ -38,8 +71,11 @@ export const createUploadSignature = asyncHandler(async (req, res) => {
       folder,
       publicId,
       signature,
-      maxSizeBytes: sizeBytes,
+      fileName,
       contentType,
+      maxSizeBytes: sizeBytes,
+      expiresAt,
+      uploadTicket,
       uploadUrl: `https://api.cloudinary.com/v1_1/${env.CLOUDINARY_CLOUD_NAME}/video/upload`,
     },
     'Upload signature created',
@@ -58,11 +94,36 @@ export const saveVideo = asyncHandler(async (req, res) => {
     downloadable,
     language,
     tags,
+    fileName,
+    contentType,
+    sizeBytes,
+    expiresAt,
+    uploadTicket,
   } = req.body;
 
   const folderPrefix = env.CLOUDINARY_VIDEO_FOLDER.replace(/\/$/, '');
   if (!publicId.startsWith(`${folderPrefix}/`)) {
     throw ApiError.badRequest('Upload must use the public id issued by this server');
+  }
+
+  const expectedTicket = hmac(
+    JSON.stringify({
+      userId: req.user._id.toString(),
+      fileName,
+      contentType,
+      sizeBytes: Number(sizeBytes),
+      publicId,
+      expiresAt: Number(expiresAt),
+    }),
+    env.DEVICE_HASH_SECRET,
+  );
+  if (
+    !uploadTicket ||
+    !Number.isFinite(Number(expiresAt)) ||
+    Number(expiresAt) < Date.now() ||
+    !safeHexEqual(expectedTicket, uploadTicket)
+  ) {
+    throw ApiError.badRequest('Upload ticket is invalid or expired');
   }
 
   if (
@@ -77,6 +138,12 @@ export const saveVideo = asyncHandler(async (req, res) => {
 
   const resource = await verifyCloudinaryVideo(publicId).catch(() => null);
   if (!resource) throw ApiError.badRequest('Cloudinary asset was not found for this public id');
+  if (resource.resource_type && resource.resource_type !== 'video') {
+    throw ApiError.badRequest('The uploaded asset is not a video');
+  }
+  if (sizeBytes && resource.bytes && Number(resource.bytes) > Number(sizeBytes)) {
+    throw ApiError.badRequest('Uploaded file is larger than the declared size');
+  }
 
   const video = await Video.create({
     title,
@@ -180,14 +247,24 @@ export const getVideo = asyncHandler(async (req, res) => {
 });
 
 export const recordView = asyncHandler(async (req, res) => {
-  const video = await Video.findOneAndUpdate(
-    { _id: req.params.id, status: 'ready' },
-    { $inc: { views: 1 } },
-    { new: true },
-  );
+  const video = await Video.findOne({ _id: req.params.id, status: 'ready' });
   if (!video) throw ApiError.notFound('Video not found');
+  if (!canAccessVideo(req.user, video)) {
+    throw ApiError.forbidden('Upgrade your plan to watch this video', 'PLAN_REQUIRED', {
+      requiredPlan: video.planRequired,
+    });
+  }
 
-  if (req.user) {
+  const isOwner = Boolean(
+    req.user && video.uploadedBy?.toString() === req.user._id.toString(),
+  );
+  const viewerKey = req.user?._id?.toString() || req.ip || 'anonymous';
+  if (!isOwner && shouldCountView(video._id.toString(), viewerKey, istDateKey(new Date()))) {
+    video.views = (video.views || 0) + 1;
+    await video.save();
+  }
+
+  if (req.user && !isOwner) {
     await User.findByIdAndUpdate(req.user._id, {
       $pull: { watchHistory: { videoId: video._id } },
     });

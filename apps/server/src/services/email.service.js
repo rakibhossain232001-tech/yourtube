@@ -7,11 +7,7 @@ export async function sendBrevoEmail({ to, subject, htmlContent, textContent }) 
     if (env.NODE_ENV === 'production') {
       throw new Error('Brevo email is not configured');
     }
-    logger.warn('Brevo not configured; email preview follows', {
-      to,
-      subject,
-      preview: textContent?.slice(0, 180),
-    });
+    logger.warn('Brevo not configured; email not delivered', { to, subject });
     return { delivered: false, reason: 'BREVO_NOT_CONFIGURED' };
   }
 
@@ -32,8 +28,7 @@ export async function sendBrevoEmail({ to, subject, htmlContent, textContent }) 
   });
 
   if (!response.ok) {
-    const body = await response.text().catch(() => '');
-    throw new Error(`Brevo email failed (${response.status}): ${body.slice(0, 300)}`);
+    throw new Error(`Brevo email failed (${response.status})`);
   }
 
   return { delivered: true, messageId: response.headers.get('x-message-id') };

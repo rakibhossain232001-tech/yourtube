@@ -1,5 +1,5 @@
 import { env } from '../config/env.js';
-import { hmac } from '../utils/privacy.js';
+import { hmac, safeHexEqual } from '../utils/privacy.js';
 
 function header(req, name) {
   const value = req.headers?.[name];
@@ -43,23 +43,30 @@ async function geolocateIp(ip) {
  * City/state are used only for the new-location OTP decision. Exact city is
  * never exposed on comments unless the author explicitly opts in.
  */
-export async function resolveLoginContext(req) {
+export async function resolveLoginContext(req, user) {
   const ip = req.ip || req.socket?.remoteAddress || 'unknown';
   const fromGeolocation = await geolocateIp(ip);
 
-  const fromProxyHeaders = {
-    city: cleanHeader(header(req, 'x-vercel-ip-city')),
-    state: cleanHeader(header(req, 'x-vercel-ip-country-region')),
-    country: cleanHeader(header(req, 'x-vercel-ip-country')),
-  };
-
-  const fromTrustedClientHeaders = env.TRUST_LOCATION_HEADERS
+  const fromProxyHeaders = env.TRUST_PROXY
     ? {
-        city: cleanHeader(header(req, 'x-city')),
-        state: cleanHeader(header(req, 'x-state')),
-        country: cleanHeader(header(req, 'x-country')),
+        city: cleanHeader(header(req, 'x-vercel-ip-city')),
+        state: cleanHeader(header(req, 'x-vercel-ip-country-region')),
+        country: cleanHeader(header(req, 'x-vercel-ip-country')),
       }
     : {};
+
+  let fromTrustedClientHeaders = {};
+  if (env.TRUST_LOCATION_HEADERS && env.LOCATION_HEADER_SECRET) {
+    const city = cleanHeader(header(req, 'x-city'));
+    const state = cleanHeader(header(req, 'x-state'));
+    const country = cleanHeader(header(req, 'x-country'));
+    const signature = header(req, 'x-location-signature');
+    const payload = `${city || ''}|${state || ''}|${country || ''}`;
+
+    if (signature && safeHexEqual(hmac(payload, env.LOCATION_HEADER_SECRET), signature)) {
+      fromTrustedClientHeaders = { city, state, country };
+    }
+  }
 
   const city = fromGeolocation?.city || fromProxyHeaders.city || fromTrustedClientHeaders.city || 'Unknown';
   const state = fromGeolocation?.state || fromProxyHeaders.state || fromTrustedClientHeaders.state || 'Unknown';
@@ -68,12 +75,15 @@ export async function resolveLoginContext(req) {
   const deviceId =
     header(req, 'x-device-id') ||
     `${header(req, 'user-agent') || 'unknown-agent'}|${header(req, 'x-forwarded-for') || ip}`;
+  // Bind the device marker to the verified account so a value copied from a
+  // different user cannot be replayed as this user's trusted device.
+  const deviceHash = hmac(`${user?._id?.toString() || 'anonymous'}:${deviceId}`);
 
   return {
     city,
     state,
     country,
-    deviceHash: hmac(deviceId),
+    deviceHash,
     deviceLabel: header(req, 'x-device-label') || 'this device',
     ipHash: hmac(ip),
   };

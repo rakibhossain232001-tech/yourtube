@@ -1,4 +1,5 @@
 import { env } from '../config/env.js';
+import { logger } from '../utils/logger.js';
 
 export const SUPPORTED_LANGUAGES = [
   'en', 'hi', 'bn', 'mr', 'te', 'ta', 'gu', 'kn', 'ml', 'pa', 'ur',
@@ -18,8 +19,7 @@ export function isTranslationConfigured() {
 async function fetchWithTimeout(url, options, timeoutMs = 8000) {
   const response = await fetch(url, { ...options, signal: AbortSignal.timeout(timeoutMs) });
   if (!response.ok) {
-    const body = await response.text().catch(() => '');
-    throw new Error(`Translation provider failed (${response.status}): ${body.slice(0, 200)}`);
+    throw new Error(`Translation provider failed (${response.status})`);
   }
   return response.json();
 }
@@ -64,9 +64,9 @@ export async function translateText(text, targetLanguage, sourceLanguage = 'auto
     });
 
     return json?.translatedText ? decodeEntities(json.translatedText) : null;
-  } catch (error) {
+  } catch {
     // Translation is an enhancement: never break comment reading if provider is down.
-    console.warn(JSON.stringify({ level: 'warn', message: 'Translation failed', detail: error.message }));
+    logger.warn('Translation provider unavailable');
     return null;
   }
 }

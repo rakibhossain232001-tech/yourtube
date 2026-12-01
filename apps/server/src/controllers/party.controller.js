@@ -47,7 +47,7 @@ export const createParty = asyncHandler(async (req, res) => {
         inviteCode: party.inviteCode,
         title: party.title,
         recordingEnabled: party.recordingEnabled,
-        video: serializeVideo(video),
+        video: serializeVideo(video, req.user),
         host: { id: req.user._id.toString(), username: req.user.displayName },
       },
     },
@@ -59,7 +59,7 @@ export const createParty = asyncHandler(async (req, res) => {
 
 export const getParty = asyncHandler(async (req, res) => {
   const party = await findParty(req);
-  const video = await Video.findById(party.videoId);
+  const video = await Video.findOne({ _id: party.videoId, status: 'ready' });
   if (!video) throw ApiError.notFound('Party video no longer exists');
   if (!canAccessVideo(req.user, video)) {
     throw ApiError.forbidden('Upgrade your plan to join this party', 'PLAN_REQUIRED', {
@@ -77,7 +77,7 @@ export const getParty = asyncHandler(async (req, res) => {
         recordingEnabled: party.recordingEnabled,
         status: party.status,
         startedAt: party.startedAt,
-        video: serializeVideo(video),
+        video: serializeVideo(video, req.user),
       },
     },
     'Watch party loaded',

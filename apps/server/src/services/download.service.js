@@ -4,6 +4,10 @@ import { env } from '../config/env.js';
 export function buildDownloadUrl(video) {
   assertCloudinaryConfigured();
 
+  if (env.NODE_ENV === 'production' && !env.CLOUDINARY_AUTH_TOKEN_SECRET) {
+    throw new Error('CLOUDINARY_AUTH_TOKEN_SECRET is required in production for controlled downloads');
+  }
+
   const publicId = video.cloudinaryPublicId;
   const base = {
     resource_type: 'video',

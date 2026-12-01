@@ -6,7 +6,7 @@ import { createOrReuseChallenge, markContextTrusted } from '../services/otp.serv
 export const requireTrustedContext = asyncHandler(async (req, _res, next) => {
   if (!req.user) throw ApiError.unauthorized();
 
-  const context = await resolveLoginContext(req);
+  const context = await resolveLoginContext(req, req.user);
   req.loginContext = context;
 
   // First-ever sign-in establishes the baseline device/city/state.

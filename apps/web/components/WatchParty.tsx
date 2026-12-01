@@ -4,9 +4,10 @@ import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react'
 import { io, type Socket } from 'socket.io-client';
 import { SOCKET_URL } from '@/lib/api';
 import { getFirebaseAuth } from '@/lib/firebase';
+import type { PlayerSyncEvent } from '@/lib/types';
 import { useApi } from './AuthProvider';
 
-interface PartySummary {
+export interface PartySummary {
   id: string;
   inviteCode: string;
   title: string;
@@ -31,11 +32,36 @@ interface ChatMessage {
   createdAt: string;
 }
 
+interface MediaState {
+  socketId: string;
+  muted: boolean;
+  cameraOff: boolean;
+  screenSharing: boolean;
+}
+
 interface RtcConfig {
   iceServers: RTCIceServer[];
 }
 
-export function WatchParty({ videoId, videoTitle }: { videoId: string; videoTitle?: string }) {
+interface WatchPartyProps {
+  videoId: string;
+  videoTitle?: string;
+  initialPartyId?: string;
+  initialParty?: PartySummary | null;
+  onRemoteSync?: (event: PlayerSyncEvent) => void;
+  registerSyncEmitter?: (emitter: ((event: PlayerSyncEvent) => void) | null) => void;
+}
+
+const DEFAULT_ICE_SERVERS: RTCIceServer[] = [{ urls: 'stun:stun.l.google.com:19302' }];
+
+export function WatchParty({
+  videoId,
+  videoTitle,
+  initialPartyId,
+  initialParty,
+  onRemoteSync,
+  registerSyncEmitter,
+}: WatchPartyProps) {
   const api = useApi();
   const [party, setParty] = useState<PartySummary | null>(null);
   const [inviteCode, setInviteCode] = useState('');
@@ -43,59 +69,139 @@ export function WatchParty({ videoId, videoTitle }: { videoId: string; videoTitl
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [messageText, setMessageText] = useState('');
   const [remoteStreams, setRemoteStreams] = useState<Record<string, MediaStream>>({});
+  const [mediaReady, setMediaReady] = useState(0);
   const [muted, setMuted] = useState(false);
   const [cameraOff, setCameraOff] = useState(false);
   const [screenSharing, setScreenSharing] = useState(false);
   const [recording, setRecording] = useState(false);
   const [recordingUrl, setRecordingUrl] = useState('');
   const [error, setError] = useState('');
-  const [iceServers, setIceServers] = useState<RTCIceServer[]>([{ urls: 'stun:stun.l.google.com:19302' }]);
 
   const socketRef = useRef<Socket | null>(null);
+  const localVideoRef = useRef<HTMLVideoElement | null>(null);
   const mySocketIdRef = useRef('');
+  const isHostRef = useRef(false);
   const localStreamRef = useRef<MediaStream | null>(null);
   const cameraTrackRef = useRef<MediaStreamTrack | null>(null);
+  const displayTrackRef = useRef<MediaStreamTrack | null>(null);
   const peersRef = useRef<Record<string, RTCPeerConnection>>({});
   const pendingIceRef = useRef<Record<string, RTCIceCandidateInit[]>>({});
+  const offeringRef = useRef<Record<string, boolean>>({});
   const recorderRef = useRef<MediaRecorder | null>(null);
+  const recordingUrlRef = useRef('');
+  const screenSharingRef = useRef(false);
+  const iceServersRef = useRef<RTCIceServer[]>(DEFAULT_ICE_SERVERS);
+  const rtcConfigReadyRef = useRef<Promise<void> | null>(null);
+  const autoJoinRef = useRef(false);
+  const onRemoteSyncRef = useRef(onRemoteSync);
 
   useEffect(() => {
-    api<RtcConfig>('/parties/rtc-config')
-      .then((data) => setIceServers(data.iceServers))
-      .catch(() => undefined);
-  }, [api]);
+    onRemoteSyncRef.current = onRemoteSync;
+  }, [onRemoteSync]);
+
+  rtcConfigReadyRef.current ||= api<RtcConfig>('/parties/rtc-config')
+    .then((data) => {
+      if (data.iceServers?.length) iceServersRef.current = data.iceServers;
+    })
+    .catch(() => undefined);
+
+  useEffect(() => {
+    if (localVideoRef.current) localVideoRef.current.srcObject = localStreamRef.current;
+  }, [mediaReady]);
+
+  const releaseRecordingUrl = useCallback(() => {
+    if (recordingUrlRef.current) URL.revokeObjectURL(recordingUrlRef.current);
+    recordingUrlRef.current = '';
+    setRecordingUrl('');
+  }, []);
+
+  const stopRecorder = useCallback(() => {
+    const recorder = recorderRef.current;
+    if (!recorder) return;
+    recorder.onstop = null;
+    if (recorder.state !== 'inactive') recorder.stop();
+    recorderRef.current = null;
+    setRecording(false);
+  }, []);
+
+  const resetMedia = useCallback(() => {
+    stopRecorder();
+    releaseRecordingUrl();
+    localStreamRef.current?.getTracks().forEach((track) => track.stop());
+    localStreamRef.current = null;
+    cameraTrackRef.current = null;
+    displayTrackRef.current = null;
+    Object.values(peersRef.current).forEach((connection) => connection.close());
+    peersRef.current = {};
+    pendingIceRef.current = {};
+    offeringRef.current = {};
+    screenSharingRef.current = false;
+    isHostRef.current = false;
+    setMuted(false);
+    setCameraOff(false);
+    setScreenSharing(false);
+    setRemoteStreams({});
+    setParticipants([]);
+    setMediaReady((value) => value + 1);
+  }, [releaseRecordingUrl, stopRecorder]);
+
+  const sendSync = useCallback((event: PlayerSyncEvent) => {
+    const socket = socketRef.current;
+    if (!socket?.connected || !isHostRef.current) return;
+    socket.emit('party:sync', {
+      type: event.type,
+      time: event.time,
+      seq: event.seq || Date.now(),
+    });
+  }, []);
+
+  useEffect(() => {
+    registerSyncEmitter?.(sendSync);
+    return () => registerSyncEmitter?.(null);
+  }, [registerSyncEmitter, sendSync]);
 
   const ensureLocalStream = useCallback(async () => {
-    if (localStreamRef.current) return localStreamRef.current;
+    if (localStreamRef.current) {
+      const tracks = localStreamRef.current.getTracks();
+      if (tracks.length && tracks.every((track) => track.readyState === 'live')) {
+        return localStreamRef.current;
+      }
+      tracks.forEach((track) => track.stop());
+      localStreamRef.current = null;
+      cameraTrackRef.current = null;
+      displayTrackRef.current = null;
+    }
+    if (!navigator.mediaDevices?.getUserMedia) {
+      throw new Error('Camera and microphone are not supported in this browser');
+    }
     const stream = await navigator.mediaDevices.getUserMedia({ video: true, audio: true });
     localStreamRef.current = stream;
     cameraTrackRef.current = stream.getVideoTracks()[0] || null;
+    setMediaReady((value) => value + 1);
     return stream;
   }, []);
 
-  const getPeer = useCallback(
-    (socketId: string) => {
-      if (peersRef.current[socketId]) return peersRef.current[socketId];
-      const connection = new RTCPeerConnection({ iceServers });
-      localStreamRef.current?.getTracks().forEach((track) => {
-        connection.addTrack(track, localStreamRef.current as MediaStream);
-      });
+  const getPeer = useCallback((socketId: string) => {
+    if (peersRef.current[socketId]) return peersRef.current[socketId];
+    const connection = new RTCPeerConnection({ iceServers: iceServersRef.current });
+    const stream = localStreamRef.current;
+    stream?.getTracks().forEach((track) => {
+      if (track.readyState === 'live') connection.addTrack(track, stream);
+    });
 
-      connection.onicecandidate = (event) => {
-        if (event.candidate) {
-          socketRef.current?.emit('webrtc:ice', { to: socketId, candidate: event.candidate.toJSON() });
-        }
-      };
-      connection.ontrack = (event) => {
-        const stream = event.streams[0];
-        if (stream) setRemoteStreams((current) => ({ ...current, [socketId]: stream }));
-      };
+    connection.onicecandidate = (event) => {
+      if (event.candidate) {
+        socketRef.current?.emit('webrtc:ice', { to: socketId, candidate: event.candidate.toJSON() });
+      }
+    };
+    connection.ontrack = (event) => {
+      const remote = event.streams[0];
+      if (remote) setRemoteStreams((current) => ({ ...current, [socketId]: remote }));
+    };
 
-      peersRef.current[socketId] = connection;
-      return connection;
-    },
-    [iceServers],
-  );
+    peersRef.current[socketId] = connection;
+    return connection;
+  }, []);
 
   const flushIce = useCallback(async (socketId: string, connection: RTCPeerConnection) => {
     const queued = pendingIceRef.current[socketId] || [];
@@ -106,51 +212,104 @@ export function WatchParty({ videoId, videoTitle }: { videoId: string; videoTitl
   const createOffer = useCallback(
     async (to: string) => {
       const socket = socketRef.current;
-      if (!socket || peersRef.current[to]) return;
-      const connection = getPeer(to);
-      const offer = await connection.createOffer();
-      await connection.setLocalDescription(offer);
-      socket.emit('webrtc:offer', { to, offer: connection.localDescription });
+      if (!socket || peersRef.current[to] || offeringRef.current[to]) return;
+      offeringRef.current[to] = true;
+      try {
+        const connection = getPeer(to);
+        const offer = await connection.createOffer();
+        await connection.setLocalDescription(offer);
+        socket.emit('webrtc:offer', { to, offer: connection.localDescription });
+      } catch {
+        // A peer can disappear between the participants event and offer creation.
+      } finally {
+        offeringRef.current[to] = false;
+      }
     },
     [getPeer],
   );
 
+  const applyParticipants = useCallback((list: Participant[]) => {
+    setParticipants(list);
+    const me = mySocketIdRef.current;
+    isHostRef.current = Boolean(list.find((participant) => participant.socketId === me)?.isHost);
+  }, []);
+
   const connect = useCallback(
     async (partyId: string, summary: PartySummary) => {
       setError('');
+      socketRef.current?.disconnect();
+      socketRef.current = null;
+      resetMedia();
+      await rtcConfigReadyRef.current?.catch(() => undefined);
+
+      const user = getFirebaseAuth().currentUser;
+      if (!user) {
+        setError('Please sign in before joining a party');
+        return;
+      }
+      let token: string;
+      try {
+        token = await user.getIdToken();
+      } catch {
+        setError('Your session expired. Please sign in again.');
+        return;
+      }
+
       try {
         await ensureLocalStream();
       } catch {
         setError('Camera or microphone unavailable. You can still use party chat.');
       }
 
-      const token = await getFirebaseAuth().currentUser?.getIdToken();
-      if (!token) {
-        setError('Please sign in before joining a party');
-        return;
-      }
-
-      const socket = io(SOCKET_URL, { auth: { token }, transports: ['websocket'] });
+      const socket = io(SOCKET_URL, { auth: { token } });
       socketRef.current = socket;
 
       socket.on('connect', () => {
-        socket.emit('party:join', { partyId }, (ack: { ok: boolean; error?: string; you?: string }) => {
+        setError('');
+        socket.emit('party:join', { partyId }, (ack: {
+          ok: boolean;
+          error?: string;
+          you?: string;
+          participants?: Participant[];
+          sync?: PlayerSyncEvent | null;
+        }) => {
           if (!ack.ok) {
             setError(ack.error || 'Could not join the party');
             socket.disconnect();
             return;
           }
           mySocketIdRef.current = ack.you || socket.id || '';
+          applyParticipants(ack.participants || []);
           setParty(summary);
+          if (ack.sync) onRemoteSyncRef.current?.(ack.sync);
         });
       });
 
       socket.on('party:participants', (list: Participant[]) => {
-        setParticipants(list);
+        applyParticipants(list);
         const me = mySocketIdRef.current || socket.id || '';
         list.forEach((participant) => {
           if (participant.socketId !== me && participant.socketId < me) void createOffer(participant.socketId);
         });
+      });
+
+      socket.on('party:media-state', (state: MediaState) => {
+        setParticipants((current) =>
+          current.map((participant) =>
+            participant.socketId === state.socketId
+              ? {
+                  ...participant,
+                  muted: state.muted,
+                  cameraOff: state.cameraOff,
+                  screenSharing: state.screenSharing,
+                }
+              : participant,
+          ),
+        );
+      });
+
+      socket.on('party:sync', (event: PlayerSyncEvent) => {
+        if (event && event.by !== socket.id) onRemoteSyncRef.current?.(event);
       });
 
       socket.on('party:participant-left', ({ socketId }: { socketId: string }) => {
@@ -161,21 +320,31 @@ export function WatchParty({ videoId, videoTitle }: { videoId: string; videoTitl
         });
         peersRef.current[socketId]?.close();
         delete peersRef.current[socketId];
+        delete pendingIceRef.current[socketId];
+        delete offeringRef.current[socketId];
       });
 
       socket.on('webrtc:offer', async ({ from, offer }: { from: string; offer: RTCSessionDescriptionInit }) => {
-        const connection = getPeer(from);
-        await connection.setRemoteDescription(offer);
-        await flushIce(from, connection);
-        const answer = await connection.createAnswer();
-        await connection.setLocalDescription(answer);
-        socket.emit('webrtc:answer', { to: from, answer: connection.localDescription });
+        try {
+          const connection = getPeer(from);
+          await connection.setRemoteDescription(offer);
+          await flushIce(from, connection);
+          const answer = await connection.createAnswer();
+          await connection.setLocalDescription(answer);
+          socket.emit('webrtc:answer', { to: from, answer: connection.localDescription });
+        } catch {
+          // Ignore stale signaling messages from peers that already left.
+        }
       });
 
       socket.on('webrtc:answer', async ({ from, answer }: { from: string; answer: RTCSessionDescriptionInit }) => {
-        const connection = peersRef.current[from] || getPeer(from);
-        await connection.setRemoteDescription(answer);
-        await flushIce(from, connection);
+        try {
+          const connection = peersRef.current[from] || getPeer(from);
+          await connection.setRemoteDescription(answer);
+          await flushIce(from, connection);
+        } catch {
+          // Ignore stale signaling messages.
+        }
       });
 
       socket.on('webrtc:ice', async ({ from, candidate }: { from: string; candidate: RTCIceCandidateInit }) => {
@@ -205,8 +374,22 @@ export function WatchParty({ videoId, videoTitle }: { videoId: string; videoTitl
       });
       socket.on('connect_error', () => setError('Could not connect to the party server'));
     },
-    [createOffer, ensureLocalStream, flushIce, getPeer],
+    [applyParticipants, createOffer, ensureLocalStream, flushIce, getPeer, resetMedia],
   );
+
+  useEffect(() => {
+    if (!initialPartyId || !initialParty || autoJoinRef.current) return;
+    autoJoinRef.current = true;
+    void connect(initialPartyId, initialParty);
+  }, [connect, initialParty, initialPartyId]);
+
+  useEffect(() => {
+    return () => {
+      autoJoinRef.current = false;
+      socketRef.current?.disconnect();
+      resetMedia();
+    };
+  }, [resetMedia]);
 
   async function createParty() {
     setError('');
@@ -225,7 +408,8 @@ export function WatchParty({ videoId, videoTitle }: { videoId: string; videoTitl
     event.preventDefault();
     setError('');
     try {
-      const data = await api<{ party: PartySummary }>(`/parties/${inviteCode.trim().toUpperCase()}`);
+      const code = inviteCode.trim().toUpperCase();
+      const data = await api<{ party: PartySummary }>(`/parties/${code}`);
       await connect(data.party.id, data.party);
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : 'Could not join party');
@@ -254,43 +438,50 @@ export function WatchParty({ videoId, videoTitle }: { videoId: string; videoTitl
     socketRef.current?.emit('party:media-state', { cameraOff: next });
   }
 
-  async function toggleScreenShare() {
-    const socket = socketRef.current;
-    if (!socket) return;
+  const stopScreenShare = useCallback(() => {
+    if (!screenSharingRef.current) return;
+    displayTrackRef.current?.stop();
+    const local = localStreamRef.current;
+    const displayTrack = displayTrackRef.current;
+    if (local && displayTrack) local.removeTrack(displayTrack);
+    if (local && cameraTrackRef.current?.readyState === 'live') local.addTrack(cameraTrackRef.current);
+    Object.values(peersRef.current).forEach((connection) => {
+      const sender = connection.getSenders().find((item) => item.track?.kind === 'video');
+      if (cameraTrackRef.current?.readyState === 'live') sender?.replaceTrack(cameraTrackRef.current);
+    });
+    displayTrackRef.current = null;
+    screenSharingRef.current = false;
+    setScreenSharing(false);
+    socketRef.current?.emit('party:media-state', { screenSharing: false });
+    setMediaReady((value) => value + 1);
+  }, []);
 
-    if (screenSharing) {
-      const displayTrack = localStreamRef.current?.getVideoTracks()[0];
-      displayTrack?.stop();
-      if (cameraTrackRef.current) {
-        localStreamRef.current?.removeTrack(displayTrack as MediaStreamTrack);
-        localStreamRef.current?.addTrack(cameraTrackRef.current);
-        Object.values(peersRef.current).forEach((connection) => {
-          const sender = connection.getSenders().find((item) => item.track?.kind === 'video');
-          sender?.replaceTrack(cameraTrackRef.current);
-        });
-      }
-      setScreenSharing(false);
-      socket.emit('party:media-state', { screenSharing: false });
+  async function toggleScreenShare() {
+    if (!socketRef.current) return;
+    if (screenSharingRef.current) {
+      stopScreenShare();
       return;
     }
-
     try {
       const display = await navigator.mediaDevices.getDisplayMedia({ video: true });
       const displayTrack = display.getVideoTracks()[0];
-      cameraTrackRef.current = localStreamRef.current?.getVideoTracks()[0] || null;
-      if (localStreamRef.current && cameraTrackRef.current) {
-        localStreamRef.current.removeTrack(cameraTrackRef.current);
-        localStreamRef.current.addTrack(displayTrack);
+      const local = localStreamRef.current;
+      cameraTrackRef.current = local?.getVideoTracks()[0] || cameraTrackRef.current;
+      displayTrackRef.current = displayTrack;
+      if (local && cameraTrackRef.current) {
+        local.removeTrack(cameraTrackRef.current);
+        local.addTrack(displayTrack);
       }
       Object.values(peersRef.current).forEach((connection) => {
         const sender = connection.getSenders().find((item) => item.track?.kind === 'video');
         sender?.replaceTrack(displayTrack);
       });
-      displayTrack.onended = () => {
-        if (screenSharing) void toggleScreenShare();
-      };
+      // Browser "Stop sharing" must reset state regardless of stale React values.
+      displayTrack.onended = () => stopScreenShare();
+      screenSharingRef.current = true;
       setScreenSharing(true);
-      socket.emit('party:media-state', { screenSharing: true });
+      setMediaReady((value) => value + 1);
+      socketRef.current?.emit('party:media-state', { screenSharing: true });
     } catch {
       setError('Screen sharing was cancelled or is unavailable');
     }
@@ -302,6 +493,7 @@ export function WatchParty({ videoId, videoTitle }: { videoId: string; videoTitl
 
     if (recording && recorderRef.current) {
       recorderRef.current.stop();
+      recorderRef.current = null;
       setRecording(false);
       socket?.emit('party:recording', { enabled: false });
       return;
@@ -314,8 +506,11 @@ export function WatchParty({ videoId, videoTitle }: { videoId: string; videoTitl
         if (event.data.size > 0) chunks.push(event.data);
       };
       recorder.onstop = () => {
+        if (!chunks.length) return;
         const blob = new Blob(chunks, { type: recorder.mimeType || 'video/webm' });
-        setRecordingUrl(URL.createObjectURL(blob));
+        if (recordingUrlRef.current) URL.revokeObjectURL(recordingUrlRef.current);
+        recordingUrlRef.current = URL.createObjectURL(blob);
+        setRecordingUrl(recordingUrlRef.current);
       };
       recorder.start();
       recorderRef.current = recorder;
@@ -330,23 +525,13 @@ export function WatchParty({ videoId, videoTitle }: { videoId: string; videoTitl
     socketRef.current?.emit('party:leave');
     socketRef.current?.disconnect();
     socketRef.current = null;
-    localStreamRef.current?.getTracks().forEach((track) => track.stop());
-    Object.values(peersRef.current).forEach((connection) => connection.close());
-    peersRef.current = {};
-    setRemoteStreams({});
-    setParticipants([]);
+    mySocketIdRef.current = '';
+    resetMedia();
     setParty(null);
     setMessages([]);
-    setScreenSharing(false);
+    setInviteCode('');
+    setError('');
   }
-
-  useEffect(() => {
-    return () => {
-      socketRef.current?.disconnect();
-      localStreamRef.current?.getTracks().forEach((track) => track.stop());
-      Object.values(peersRef.current).forEach((connection) => connection.close());
-    };
-  }, []);
 
   const me = participants.find((participant) => participant.socketId === mySocketIdRef.current);
   const remoteParticipants = participants.filter(
@@ -370,7 +555,7 @@ export function WatchParty({ videoId, videoTitle }: { videoId: string; videoTitl
               value={inviteCode}
               onChange={(event) => setInviteCode(event.target.value.toUpperCase())}
             />
-            <button className="btn secondary">Join with code</button>
+            <button className="btn secondary" type="submit">Join with code</button>
           </form>
         </div>
       ) : (
@@ -379,17 +564,18 @@ export function WatchParty({ videoId, videoTitle }: { videoId: string; videoTitl
             <span>Invite code: <strong>{party.inviteCode}</strong></span>
             <button
               className="btn ghost small"
-              onClick={() => navigator.clipboard?.writeText(party.inviteCode)}
+              type="button"
+              onClick={() => void navigator.clipboard?.writeText(
+                `${window.location.origin}/party/${party.inviteCode}`,
+              )}
             >
-              Copy code
+              Copy invite link
             </button>
           </div>
 
           <div className="video-grid">
             <div className="video-tile">
-              <video autoPlay playsInline muted ref={(element) => {
-                if (element && localStreamRef.current) element.srcObject = localStreamRef.current;
-              }} />
+              <video autoPlay playsInline muted ref={localVideoRef} />
               <span className="tile-label">You {muted ? '🔇' : ''}{cameraOff ? '📷 off' : ''}</span>
             </div>
             {remoteParticipants.map((participant) => (
@@ -400,6 +586,7 @@ export function WatchParty({ videoId, videoTitle }: { videoId: string; videoTitl
                 }} />
                 <span className="tile-label">
                   {participant.username} {participant.muted ? '🔇' : ''}
+                  {participant.cameraOff ? '📷 off' : ''}
                   {participant.screenSharing ? '🖥 sharing' : ''}
                 </span>
               </div>
@@ -413,7 +600,7 @@ export function WatchParty({ videoId, videoTitle }: { videoId: string; videoTitl
             <button className={cameraOff ? 'control active' : 'control'} onClick={toggleCamera}>
               {cameraOff ? '📷 Camera on' : '📷 Camera off'}
             </button>
-            <button className={screenSharing ? 'control active' : 'control'} onClick={toggleScreenShare}>
+            <button className={screenSharing ? 'control active' : 'control'} onClick={() => void toggleScreenShare()}>
               {screenSharing ? '🖥 Stop share' : '🖥 Share screen'}
             </button>
             {me?.isHost ? (
@@ -442,6 +629,7 @@ export function WatchParty({ videoId, videoTitle }: { videoId: string; videoTitl
                     {participant.isHost ? <span className="badge">Host</span> : null}
                     {participant.muted ? <span title="Muted">🔇</span> : null}
                     {participant.cameraOff ? <span title="Camera off">📷</span> : null}
+                    {participant.screenSharing ? <span title="Sharing screen">🖥</span> : null}
                   </li>
                 ))}
               </ul>
@@ -464,14 +652,14 @@ export function WatchParty({ videoId, videoTitle }: { videoId: string; videoTitl
                   value={messageText}
                   onChange={(event) => setMessageText(event.target.value)}
                 />
-                <button className="btn primary">Send</button>
+                <button className="btn primary" type="submit">Send</button>
               </form>
             </div>
           </div>
         </>
       )}
 
-      {error ? <p className="form-error">{error}</p> : null}
+      {error ? <p className="form-error" role="alert">{error}</p> : null}
       <p className="fine-print">
         Peer-to-peer WebRTC is designed for small groups. Add an SFU and TURN server for larger parties.
       </p>

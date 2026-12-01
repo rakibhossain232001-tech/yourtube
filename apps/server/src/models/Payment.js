@@ -8,6 +8,8 @@ const paymentSchema = new Schema(
     orderId: { type: String, required: true, unique: true },
     paymentId: { type: String, default: null, unique: true, sparse: true },
     signature: { type: String, default: '' },
+    fulfilledAt: { type: Date, default: null },
+    planExpiresAt: { type: Date, default: null },
     plan: { type: String, enum: ['bronze', 'silver', 'gold'], required: true },
     amount: { type: Number, required: true }, // INR, not paise
     currency: { type: String, default: 'INR' },
