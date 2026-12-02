@@ -11,9 +11,13 @@ const commaList = z
   .transform((value) =>
     value
       .split(',')
-      .map((item) => item.trim())
+      .map((item) => item.trim().replace(/^['"]|['"]$/g, ''))
       .filter(Boolean),
   );
+
+function unquote(value) {
+  return value.trim().replace(/^['"]|['"]$/g, '');
+}
 
 const booleanFlag = (defaultValue = false) =>
   z.preprocess(
@@ -42,11 +46,15 @@ const schema = z.object({
   TRANSLATION_RATE_LIMIT_MAX: z.coerce.number().int().positive().default(20),
   WEBHOOK_RATE_LIMIT_MAX: z.coerce.number().int().positive().default(60),
 
-  MONGODB_URI: z.string().min(1).default('mongodb://127.0.0.1:27017/yourtube'),
+  MONGODB_URI: z
+    .string()
+    .min(1)
+    .default('mongodb://127.0.0.1:27017/yourtube')
+    .transform(unquote),
 
   FIREBASE_PROJECT_ID: z.string().default(''),
   FIREBASE_CLIENT_EMAIL: z.string().default(''),
-  FIREBASE_PRIVATE_KEY: z.string().default(''),
+  FIREBASE_PRIVATE_KEY: z.string().default('').transform(unquote),
 
   CLOUDINARY_CLOUD_NAME: z.string().default(''),
   CLOUDINARY_API_KEY: z.string().default(''),

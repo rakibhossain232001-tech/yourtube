@@ -49,7 +49,7 @@ export const createUploadSignature = asyncHandler(async (req, res) => {
   const publicId = `${folder}/${Date.now()}-${crypto.randomUUID()}-${slugify(fileName)}`;
 
   const paramsToSign = { timestamp, folder, public_id: publicId };
-  const signature = cloudinary.utils.generateSignature(paramsToSign);
+  const signature = cloudinary.utils.api_sign_request(paramsToSign, env.CLOUDINARY_API_SECRET);
   const uploadTicket = hmac(
     JSON.stringify({
       userId: req.user._id.toString(),

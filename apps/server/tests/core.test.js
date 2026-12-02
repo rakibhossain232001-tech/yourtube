@@ -7,6 +7,7 @@ import { canAccessVideo, effectivePlanId, planRank } from '../src/services/plan.
 import { analyzeComment } from '../src/services/commentModeration.service.js';
 import { isNewLocation } from '../src/services/location.service.js';
 import { serializeVideo } from '../src/utils/serialize.js';
+import { v2 as cloudinary } from 'cloudinary';
 
 test('IST theme rule: light only 10:00-11:59, noon onward dark', () => {
   assert.equal(themeForIstLogin(new Date('2026-12-01T04:30:00Z')), 'light');
@@ -27,6 +28,15 @@ test('HMAC helper rejects altered values', () => {
   assert.equal(safeHexEqual(first, second), true);
   assert.equal(safeHexEqual(first, other), false);
   assert.equal(safeHexEqual('not-hex', first), false);
+});
+
+test('Cloudinary SDK signs upload params with api_sign_request', () => {
+  assert.equal(typeof cloudinary.utils.api_sign_request, 'function');
+  const signature = cloudinary.utils.api_sign_request(
+    { timestamp: 1, folder: 'yourtube/videos', public_id: 'yourtube/videos/test.mp4' },
+    'unit-test-api-secret',
+  );
+  assert.match(signature, /^[a-f0-9]{40}$/);
 });
 
 test('plan rank and expiry handling', () => {

@@ -22,6 +22,7 @@ export function buildDownloadUrl(video) {
     return {
       url: cloudinary.url(publicId, {
         ...base,
+        flags: ['attachment'],
         sign_url: true,
         auth_token: {
           key: authTokenKey,
