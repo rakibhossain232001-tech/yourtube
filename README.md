@@ -107,7 +107,7 @@ node -e "console.log(require('crypto').randomBytes(32).toString('hex'))"
 
 | Provider | Why | Variables |
 | --- | --- | --- |
-| Cloudinary DSLR | Short-lived signed download URLs instead of permanently signed attachment URLs | `CLOUDINARY_AUTH_TOKEN_SECRET`, `CLOUDINARY_DOWNLOAD_TOKEN_TTL` |
+| Cloudinary auth token | Short-lived signed download URLs instead of permanently signed attachment URLs. Paste the hex **Auth token key** from Console → Settings → Security; leave empty to use the signed attachment fallback. | `CLOUDINARY_AUTH_TOKEN_SECRET`, `CLOUDINARY_DOWNLOAD_TOKEN_TTL` |
 | Google Cloud Translation OR LibreTranslate | Enables the comment translate button | `TRANSLATE_PROVIDER=google` + `GOOGLE_TRANSLATE_API_KEY`, or `TRANSLATE_PROVIDER=libretranslate` + `TRANSLATE_API_URL` + `TRANSLATE_API_KEY` |
 | IP geolocation service | Reliable city/state for new-location OTP (e.g. `https://ipapi.co/{ip}/json/`) | `IP_GEOLOCATION_URL`, `TRUST_PROXY=true` behind a proxy |
 | TURN server (coturn) | WebRTC connectivity on restrictive networks | `TURN_URL`, `TURN_USERNAME`, `TURN_SECRET` |

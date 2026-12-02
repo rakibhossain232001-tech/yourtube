@@ -4,10 +4,6 @@ import { env } from '../config/env.js';
 export function buildDownloadUrl(video) {
   assertCloudinaryConfigured();
 
-  if (env.NODE_ENV === 'production' && !env.CLOUDINARY_AUTH_TOKEN_SECRET) {
-    throw new Error('CLOUDINARY_AUTH_TOKEN_SECRET is required in production for controlled downloads');
-  }
-
   const publicId = video.cloudinaryPublicId;
   const base = {
     resource_type: 'video',
@@ -15,18 +11,22 @@ export function buildDownloadUrl(video) {
     secure: true,
   };
 
-  // Cloudinary auth_token (DSLR) gives short-lived signed URLs. Fall back to a
-  // signed attachment URL for accounts without DSLR enabled.
-  if (env.CLOUDINARY_AUTH_TOKEN_SECRET) {
+  // Cloudinary auth tokens are signed with the hex "Auth token key" from
+  // Console > Settings > Security, NOT the API key and NOT a self-chosen
+  // secret. Only use it when a valid hex key is configured; otherwise fall back
+  // to a signed attachment URL that works on any account.
+  const authTokenKey = (env.CLOUDINARY_AUTH_TOKEN_SECRET || '').trim();
+  const hasAuthTokenKey = authTokenKey.length % 2 === 0 && /^[0-9a-f]+$/i.test(authTokenKey);
+
+  if (hasAuthTokenKey) {
     return {
       url: cloudinary.url(publicId, {
         ...base,
+        sign_url: true,
         auth_token: {
-          key: env.CLOUDINARY_API_KEY,
-          secret: env.CLOUDINARY_AUTH_TOKEN_SECRET,
-          start: Math.floor(Date.now() / 1000),
+          key: authTokenKey,
+          start_time: Math.floor(Date.now() / 1000),
           duration: env.CLOUDINARY_DOWNLOAD_TOKEN_TTL,
-          url: true,
         },
       }),
       expiresAt: new Date(Date.now() + env.CLOUDINARY_DOWNLOAD_TOKEN_TTL * 1000),

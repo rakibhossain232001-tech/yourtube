@@ -98,7 +98,6 @@ export function validateRuntimeSecrets() {
     'CLOUDINARY_CLOUD_NAME',
     'CLOUDINARY_API_KEY',
     'CLOUDINARY_API_SECRET',
-    'CLOUDINARY_AUTH_TOKEN_SECRET',
     'BREVO_API_KEY',
     'BREVO_SENDER_EMAIL',
     'RAZORPAY_KEY_ID',
