@@ -5,6 +5,7 @@ import { apiFetch } from '@/lib/api';
 import { FALLBACK_PLANS } from '@/lib/plans';
 import type { Plan, PlanId } from '@/lib/types';
 import { useApi, useAuth } from './AuthProvider';
+import { useToast } from './ToastProvider';
 
 interface RazorpayOrder {
   orderId: string;
@@ -45,10 +46,10 @@ function loadRazorpayScript() {
 
 export function PlanCards() {
   const api = useApi();
+  const toast = useToast();
   const { profile, refreshProfile } = useAuth();
   const [plans, setPlans] = useState<Plan[]>(FALLBACK_PLANS);
   const [busyPlan, setBusyPlan] = useState<PlanId | null>(null);
-  const [message, setMessage] = useState('');
 
   useEffect(() => {
     apiFetch<{ plans: Plan[] }>('/plans')
@@ -58,7 +59,6 @@ export function PlanCards() {
 
   async function upgrade(planId: PlanId) {
     if (planId === 'free') return;
-    setMessage('');
     setBusyPlan(planId);
 
     try {
@@ -90,16 +90,16 @@ export function PlanCards() {
               },
             });
             await refreshProfile();
-            setMessage(`Payment successful. Your ${planId} plan is active; invoice sent by email.`);
+            toast.success(`Payment successful. Your ${planId} plan is active; invoice sent by email.`);
           } catch (error) {
-            setMessage(error instanceof Error ? error.message : 'Payment verification failed');
+            toast.error(error instanceof Error ? error.message : 'Payment verification failed');
           }
         },
       });
 
       checkout.open();
     } catch (error) {
-      setMessage(error instanceof Error ? error.message : 'Could not start checkout');
+      toast.error(error instanceof Error ? error.message : 'Could not start checkout');
     } finally {
       setBusyPlan(null);
     }
@@ -107,7 +107,6 @@ export function PlanCards() {
 
   return (
     <div>
-      {message ? <p className="notice">{message}</p> : null}
       <div className="plan-grid">
         {plans.map((plan) => {
           const current = profile?.plan === plan.id;

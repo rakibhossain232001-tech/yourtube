@@ -4,16 +4,17 @@ import Link from 'next/link';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useSearchParams } from 'next/navigation';
 import { apiFetch, optionalAuthedFetch } from '@/lib/api';
+import { useToast } from './ToastProvider';
 import { formatCount } from '@/lib/plans';
 import { formatDuration, formatRelativeTime } from '@/lib/plans';
 import type { Video } from '@/lib/types';
 
 export function VideoFeed() {
   const searchParams = useSearchParams();
+  const toast = useToast();
   const urlQ = searchParams.get('q') || '';
   const [videos, setVideos] = useState<Video[]>([]);
   const [search, setSearch] = useState(urlQ);
-  const [error, setError] = useState('');
   const [loading, setLoading] = useState(true);
   const [loadingMore, setLoadingMore] = useState(false);
   const [page, setPage] = useState(1);
@@ -37,17 +38,16 @@ export function VideoFeed() {
       if (requestId !== requestIdRef.current) return;
       setVideos((current) => (replace ? data.videos : [...current, ...data.videos]));
       setHasMore(data.videos.length === 20);
-      setError('');
     } catch (reason) {
       if (requestId !== requestIdRef.current) return;
-      setError(reason instanceof Error ? reason.message : 'Could not load videos');
+      toast.error(reason instanceof Error ? reason.message : 'Could not load videos');
     } finally {
       if (requestId === requestIdRef.current) {
         setLoading(false);
         setLoadingMore(false);
       }
     }
-  }, []);
+  }, [toast]);
 
   useEffect(() => {
     setPage(1);
@@ -69,7 +69,6 @@ export function VideoFeed() {
           />
         </div>
       </div>
-      {error ? <p className="form-error">{error}</p> : null}
       {loading ? <p className="muted">Loading videos…</p> : null}
       {!loading && videos.length === 0 ? (
         <div className="empty-state">

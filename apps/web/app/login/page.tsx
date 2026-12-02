@@ -3,6 +3,7 @@
 import { useState, type FormEvent } from 'react';
 import { useRouter } from 'next/navigation';
 import { friendlyAuthError, useAuth } from '@/components/AuthProvider';
+import { useToast } from '@/components/ToastProvider';
 
 function getNextPath() {
   if (typeof window === 'undefined') return '/';
@@ -12,24 +13,23 @@ function getNextPath() {
 
 export default function LoginPage() {
   const router = useRouter();
-  const { loginWithGoogle, loginWithEmail, signUpWithEmail, authError } = useAuth();
+  const toast = useToast();
+  const { loginWithGoogle, loginWithEmail, signUpWithEmail } = useAuth();
   const [mode, setMode] = useState<'login' | 'signup'>('login');
   const [name, setName] = useState('');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [busy, setBusy] = useState(false);
-  const [localError, setLocalError] = useState('');
 
   async function submit(event: FormEvent) {
     event.preventDefault();
     setBusy(true);
-    setLocalError('');
     try {
       if (mode === 'login') await loginWithEmail(email.trim(), password);
       else await signUpWithEmail(name.trim(), email.trim(), password);
       router.push(getNextPath());
     } catch (error) {
-      setLocalError(friendlyAuthError(error));
+      toast.error(friendlyAuthError(error));
     } finally {
       setBusy(false);
     }
@@ -37,12 +37,11 @@ export default function LoginPage() {
 
   async function google() {
     setBusy(true);
-    setLocalError('');
     try {
       const result = await loginWithGoogle();
       if (result === 'popup') router.push(getNextPath());
     } catch (error) {
-      setLocalError(friendlyAuthError(error));
+      toast.error(friendlyAuthError(error));
     } finally {
       setBusy(false);
     }
@@ -87,8 +86,6 @@ export default function LoginPage() {
           </button>
         </form>
 
-        {localError || authError ? <p className="form-error" role="alert">{localError || authError}</p> : null}
-
         <p className="fine-print">
           {mode === 'login' ? 'New to YourTube?' : 'Already have an account?'}{' '}
           <button
@@ -96,7 +93,6 @@ export default function LoginPage() {
             type="button"
             onClick={() => {
               setMode(mode === 'login' ? 'signup' : 'login');
-              setLocalError('');
             }}
           >
             {mode === 'login' ? 'Create an account' : 'Sign in instead'}

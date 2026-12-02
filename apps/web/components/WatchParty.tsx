@@ -1,11 +1,13 @@
 'use client';
 
 import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react';
+import { useRouter } from 'next/navigation';
 import { io, type Socket } from 'socket.io-client';
 import { SOCKET_URL } from '@/lib/api';
 import { getFirebaseAuth } from '@/lib/firebase';
 import type { PlayerSyncEvent } from '@/lib/types';
-import { useApi } from './AuthProvider';
+import { useApi, useAuth } from './AuthProvider';
+import { useToast } from './ToastProvider';
 
 export interface PartySummary {
   id: string;
@@ -63,6 +65,9 @@ export function WatchParty({
   registerSyncEmitter,
 }: WatchPartyProps) {
   const api = useApi();
+  const toast = useToast();
+  const router = useRouter();
+  const { firebaseUser } = useAuth();
   const [party, setParty] = useState<PartySummary | null>(null);
   const [inviteCode, setInviteCode] = useState('');
   const [participants, setParticipants] = useState<Participant[]>([]);
@@ -75,7 +80,6 @@ export function WatchParty({
   const [screenSharing, setScreenSharing] = useState(false);
   const [recording, setRecording] = useState(false);
   const [recordingUrl, setRecordingUrl] = useState('');
-  const [error, setError] = useState('');
 
   const socketRef = useRef<Socket | null>(null);
   const localVideoRef = useRef<HTMLVideoElement | null>(null);
@@ -108,6 +112,16 @@ export function WatchParty({
   useEffect(() => {
     if (localVideoRef.current) localVideoRef.current.srcObject = localStreamRef.current;
   }, [mediaReady]);
+
+  // The <video> element only mounts once the party state is set, which happens
+  // after getUserMedia. Attach the stream when the element appears too, instead
+  // of only when the stream changes — otherwise the preview stays black.
+  useEffect(() => {
+    const element = localVideoRef.current;
+    if (!element || !localStreamRef.current) return;
+    element.srcObject = localStreamRef.current;
+    void element.play().catch(() => undefined);
+  }, [party, mediaReady]);
 
   const releaseRecordingUrl = useCallback(() => {
     if (recordingUrlRef.current) URL.revokeObjectURL(recordingUrlRef.current);
@@ -236,7 +250,6 @@ export function WatchParty({
 
   const connect = useCallback(
     async (partyId: string, summary: PartySummary) => {
-      setError('');
       socketRef.current?.disconnect();
       socketRef.current = null;
       resetMedia();
@@ -244,28 +257,27 @@ export function WatchParty({
 
       const user = getFirebaseAuth().currentUser;
       if (!user) {
-        setError('Please sign in before joining a party');
+        toast.error('Please sign in before joining a party');
         return;
       }
       let token: string;
       try {
         token = await user.getIdToken();
       } catch {
-        setError('Your session expired. Please sign in again.');
+        toast.error('Your session expired. Please sign in again.');
         return;
       }
 
       try {
         await ensureLocalStream();
       } catch {
-        setError('Camera or microphone unavailable. You can still use party chat.');
+        toast.warning('Camera or microphone unavailable. You can still use party chat.');
       }
 
       const socket = io(SOCKET_URL, { auth: { token } });
       socketRef.current = socket;
 
       socket.on('connect', () => {
-        setError('');
         socket.emit('party:join', { partyId }, (ack: {
           ok: boolean;
           error?: string;
@@ -274,7 +286,7 @@ export function WatchParty({
           sync?: PlayerSyncEvent | null;
         }) => {
           if (!ack.ok) {
-            setError(ack.error || 'Could not join the party');
+            toast.error(ack.error || 'Could not join the party');
             socket.disconnect();
             return;
           }
@@ -282,6 +294,7 @@ export function WatchParty({
           applyParticipants(ack.participants || []);
           setParty(summary);
           if (ack.sync) onRemoteSyncRef.current?.(ack.sync);
+          toast.success('You joined the watch party');
         });
       });
 
@@ -360,7 +373,7 @@ export function WatchParty({
       socket.on('party:chat', (message: ChatMessage) => {
         setMessages((current) => [...current, message]);
       });
-      socket.on('party:chat-error', ({ error: chatError }: { error: string }) => setError(chatError));
+      socket.on('party:chat-error', ({ error: chatError }: { error: string }) => toast.error(chatError));
       socket.on('party:recording', ({ by, enabled }: { by: string; enabled: boolean }) => {
         setMessages((current) => [
           ...current,
@@ -372,9 +385,9 @@ export function WatchParty({
           },
         ]);
       });
-      socket.on('connect_error', () => setError('Could not connect to the party server'));
+      socket.on('connect_error', () => toast.error('Could not connect to the party server'));
     },
-    [applyParticipants, createOffer, ensureLocalStream, flushIce, getPeer, resetMedia],
+    [applyParticipants, createOffer, ensureLocalStream, flushIce, getPeer, resetMedia, toast],
   );
 
   useEffect(() => {
@@ -392,7 +405,16 @@ export function WatchParty({
   }, [resetMedia]);
 
   async function createParty() {
-    setError('');
+    if (!firebaseUser) {
+      toast.info('Sign in to host a watch party');
+      const next = `${window.location.pathname}${window.location.search}`;
+      router.push(`/login?next=${encodeURIComponent(next)}`);
+      return;
+    }
+    if (!videoId) {
+      toast.error('Open a video before starting a party');
+      return;
+    }
     try {
       const data = await api<{ party: PartySummary }>('/parties', {
         method: 'POST',
@@ -400,19 +422,28 @@ export function WatchParty({
       });
       await connect(data.party.id, data.party);
     } catch (reason) {
-      setError(reason instanceof Error ? reason.message : 'Could not create party');
+      toast.error(reason instanceof Error ? reason.message : 'Could not create party');
     }
   }
 
   async function joinParty(event: FormEvent) {
     event.preventDefault();
-    setError('');
+    if (!firebaseUser) {
+      toast.info('Sign in to join a watch party');
+      const next = `${window.location.pathname}${window.location.search}`;
+      router.push(`/login?next=${encodeURIComponent(next)}`);
+      return;
+    }
+    const code = inviteCode.trim().toUpperCase();
+    if (!code) {
+      toast.error('Enter a party invite code');
+      return;
+    }
     try {
-      const code = inviteCode.trim().toUpperCase();
-      const data = await api<{ party: PartySummary }>(`/parties/${code}`);
+      const data = await api<{ party: PartySummary }>(`/parties/${encodeURIComponent(code)}`);
       await connect(data.party.id, data.party);
     } catch (reason) {
-      setError(reason instanceof Error ? reason.message : 'Could not join party');
+      toast.error(reason instanceof Error ? reason.message : 'Could not join party');
     }
   }
 
@@ -483,7 +514,7 @@ export function WatchParty({
       setMediaReady((value) => value + 1);
       socketRef.current?.emit('party:media-state', { screenSharing: true });
     } catch {
-      setError('Screen sharing was cancelled or is unavailable');
+      toast.error('Screen sharing was cancelled or is unavailable');
     }
   }
 
@@ -511,13 +542,14 @@ export function WatchParty({
         if (recordingUrlRef.current) URL.revokeObjectURL(recordingUrlRef.current);
         recordingUrlRef.current = URL.createObjectURL(blob);
         setRecordingUrl(recordingUrlRef.current);
+        toast.success('Recording saved on this device');
       };
       recorder.start();
       recorderRef.current = recorder;
       setRecording(true);
       socket?.emit('party:recording', { enabled: true });
     } catch {
-      setError('Recording is not supported in this browser');
+      toast.error('Recording is not supported in this browser');
     }
   }
 
@@ -530,7 +562,17 @@ export function WatchParty({
     setParty(null);
     setMessages([]);
     setInviteCode('');
-    setError('');
+    toast.info('You left the watch party');
+  }
+
+  async function copyInviteLink(inviteCodeValue: string) {
+    const link = `${window.location.origin}/party/${inviteCodeValue}`;
+    try {
+      await navigator.clipboard?.writeText(link);
+      toast.success('Invite link copied');
+    } catch {
+      toast.error(`Could not copy automatically. Invite link: ${link}`);
+    }
   }
 
   const me = participants.find((participant) => participant.socketId === mySocketIdRef.current);
@@ -565,9 +607,7 @@ export function WatchParty({
             <button
               className="btn ghost small"
               type="button"
-              onClick={() => void navigator.clipboard?.writeText(
-                `${window.location.origin}/party/${party.inviteCode}`,
-              )}
+              onClick={() => void copyInviteLink(party.inviteCode)}
             >
               Copy invite link
             </button>
@@ -575,14 +615,27 @@ export function WatchParty({
 
           <div className="video-grid">
             <div className="video-tile">
-              <video autoPlay playsInline muted ref={localVideoRef} />
+              <video
+                autoPlay
+                playsInline
+                muted
+                ref={(element) => {
+                  localVideoRef.current = element;
+                  if (element && localStreamRef.current) {
+                    element.srcObject = localStreamRef.current;
+                    void element.play().catch(() => undefined);
+                  }
+                }}
+              />
               <span className="tile-label">You {muted ? '🔇' : ''}{cameraOff ? '📷 off' : ''}</span>
             </div>
             {remoteParticipants.map((participant) => (
               <div className="video-tile" key={participant.socketId}>
                 <video autoPlay playsInline ref={(element) => {
                   const stream = remoteStreams[participant.socketId];
-                  if (element && stream) element.srcObject = stream;
+                  if (!element || !stream) return;
+                  element.srcObject = stream;
+                  void element.play().catch(() => undefined);
                 }} />
                 <span className="tile-label">
                   {participant.username} {participant.muted ? '🔇' : ''}
@@ -659,7 +712,6 @@ export function WatchParty({
         </>
       )}
 
-      {error ? <p className="form-error" role="alert">{error}</p> : null}
       <p className="fine-print">
         Peer-to-peer WebRTC is designed for small groups. Add an SFU and TURN server for larger parties.
       </p>

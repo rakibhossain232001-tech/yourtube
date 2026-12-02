@@ -3,6 +3,7 @@
 import { useEffect, useState, type FormEvent } from 'react';
 import { useRouter } from 'next/navigation';
 import { useApi, useAuth } from './AuthProvider';
+import { useToast } from './ToastProvider';
 import type { PlanId, Video } from '@/lib/types';
 
 const PLAN_RANK: Record<PlanId, number> = { free: 0, bronze: 1, silver: 2, gold: 3 };
@@ -26,6 +27,7 @@ interface UploadSignature {
 export function UploadForm() {
   const api = useApi();
   const { profile } = useAuth();
+  const toast = useToast();
   const router = useRouter();
   const [file, setFile] = useState<File | null>(null);
   const [title, setTitle] = useState('');
@@ -33,7 +35,6 @@ export function UploadForm() {
   const [planRequired, setPlanRequired] = useState<PlanId>('free');
   const [downloadable, setDownloadable] = useState(true);
   const [busy, setBusy] = useState(false);
-  const [error, setError] = useState('');
   const [progressMessage, setProgressMessage] = useState('');
 
   const accountPlan = profile?.plan || 'free';
@@ -46,28 +47,27 @@ export function UploadForm() {
   async function handleSubmit(event: FormEvent) {
     event.preventDefault();
     if (!file || !title.trim()) {
-      setError('Choose a video file and enter a title');
+      toast.error('Choose a video file and enter a title');
       return;
     }
     if (!file.type.startsWith('video/')) {
-      setError('Please choose a video file');
+      toast.error('Please choose a video file');
       return;
     }
     if (file.size > MAX_UPLOAD_BYTES) {
-      setError('Video files must be 2 GB or smaller');
+      toast.error('Video files must be 2 GB or smaller');
       return;
     }
     if (description.length > 5000) {
-      setError('Description must be 5000 characters or fewer');
+      toast.error('Description must be 5000 characters or fewer');
       return;
     }
     if (!allowedPlans.includes(planRequired)) {
-      setError('You cannot restrict a video to a plan above your own');
+      toast.error('You cannot restrict a video to a plan above your own');
       return;
     }
 
     setBusy(true);
-    setError('');
     setProgressMessage('Requesting a signed upload…');
 
     try {
@@ -116,8 +116,9 @@ export function UploadForm() {
       });
 
       router.push(`/watch/${saved.video.id}`);
+      toast.success('Video published');
     } catch (reason) {
-      setError(reason instanceof Error ? reason.message : 'Upload failed');
+      toast.error(reason instanceof Error ? reason.message : 'Upload failed');
     } finally {
       setBusy(false);
       setProgressMessage('');
@@ -158,7 +159,6 @@ export function UploadForm() {
       </div>
       <button className="btn primary" disabled={busy}>{busy ? 'Uploading…' : 'Upload video'}</button>
       {progressMessage ? <p className="fine-print">{progressMessage}</p> : null}
-      {error ? <p className="form-error">{error}</p> : null}
     </form>
   );
 }

@@ -2,6 +2,7 @@
 
 import { useState } from 'react';
 import { useApi } from './AuthProvider';
+import { useToast } from './ToastProvider';
 import type { DownloadItem } from '@/lib/types';
 
 interface DownloadResponse {
@@ -21,14 +22,13 @@ export function DownloadButton({
   planRequired?: string;
 }) {
   const api = useApi();
+  const toast = useToast();
   const [busy, setBusy] = useState(false);
   const [remaining, setRemaining] = useState<number | null>(null);
-  const [message, setMessage] = useState('');
 
   async function handleDownload() {
     if (!downloadable || locked) return;
     setBusy(true);
-    setMessage('');
     try {
       const data = await api<DownloadResponse>(`/videos/${videoId}/download`, { method: 'POST' });
       setRemaining(data.remainingToday);
@@ -44,10 +44,10 @@ export function DownloadButton({
       document.body.appendChild(anchor);
       anchor.click();
       anchor.remove();
-      setMessage('Download started.');
+      toast.success('Download started');
     } catch (error) {
       const err = error as { code?: string; message?: string };
-      setMessage(
+      toast.error(
         err.code === 'PLAN_REQUIRED'
           ? `This video requires a ${planRequired || 'paid'} plan.`
           : err.code === 'DOWNLOAD_LIMIT_REACHED'
@@ -67,7 +67,6 @@ export function DownloadButton({
         {busy ? 'Preparing…' : '⬇ Download'}
       </button>
       {remaining !== null ? <span className="fine-print">{remaining} downloads left today</span> : null}
-      {message ? <span className="fine-print">{message}</span> : null}
       {!downloadable ? <span className="fine-print">Downloads disabled for this video</span> : null}
       {locked ? <span className="fine-print">Upgrade plan to download</span> : null}
     </div>

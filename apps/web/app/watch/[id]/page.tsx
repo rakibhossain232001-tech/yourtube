@@ -8,6 +8,7 @@ import { DownloadButton } from '@/components/DownloadButton';
 import { VideoPlayer } from '@/components/VideoPlayer';
 import { WatchParty } from '@/components/WatchParty';
 import { useApi, useAuth } from '@/components/AuthProvider';
+import { useToast } from '@/components/ToastProvider';
 import { optionalAuthedFetch } from '@/lib/api';
 import { formatCount, formatDuration, formatRelativeTime } from '@/lib/plans';
 import type { Video } from '@/lib/types';
@@ -17,10 +18,11 @@ export default function WatchPage() {
   const videoId = params.id;
   const router = useRouter();
   const api = useApi();
+  const toast = useToast();
   const { firebaseUser, profile } = useAuth();
   const [video, setVideo] = useState<Video | null>(null);
   const [related, setRelated] = useState<Video[]>([]);
-  const [error, setError] = useState('');
+  const [loadFailed, setLoadFailed] = useState(false);
   const [ownerBusy, setOwnerBusy] = useState(false);
   const [editMode, setEditMode] = useState(false);
   const [editTitle, setEditTitle] = useState('');
@@ -31,7 +33,7 @@ export default function WatchPage() {
   const load = useCallback(async () => {
     setVideo(null);
     setRelated([]);
-    setError('');
+    setLoadFailed(false);
     try {
       const [videoData, feedData] = await Promise.all([
         optionalAuthedFetch<{ video: Video }>(`/videos/${videoId}`),
@@ -48,9 +50,10 @@ export default function WatchPage() {
       }
     } catch (reason) {
       const err = reason as { message?: string };
-      setError(err.message || 'Could not load video');
+      setLoadFailed(true);
+      toast.error(err.message || 'Could not load video');
     }
-  }, [videoId, firebaseUser?.uid]);
+  }, [videoId, firebaseUser?.uid, toast]);
 
   useEffect(() => {
     void load();
@@ -65,7 +68,7 @@ export default function WatchPage() {
       const data = await api<{ liked: boolean; likes: number }>(`/videos/${videoId}/like`, { method: 'POST' });
       setVideo((current) => (current ? { ...current, liked: data.liked, likes: data.likes } : current));
     } catch (reason) {
-      setError(reason instanceof Error ? reason.message : 'Could not like video');
+      toast.error(reason instanceof Error ? reason.message : 'Could not like video');
     }
   }
 
@@ -79,8 +82,9 @@ export default function WatchPage() {
       });
       setVideo((current) => (current ? { ...current, ...data.video } : data.video));
       setEditMode(false);
+      toast.success('Video details updated');
     } catch (reason) {
-      setError(reason instanceof Error ? reason.message : 'Could not update video');
+      toast.error(reason instanceof Error ? reason.message : 'Could not update video');
     } finally {
       setOwnerBusy(false);
     }
@@ -91,14 +95,25 @@ export default function WatchPage() {
     setOwnerBusy(true);
     try {
       await api(`/videos/${videoId}`, { method: 'DELETE' });
+      toast.success('Video deleted');
       router.push('/');
     } catch (reason) {
-      setError(reason instanceof Error ? reason.message : 'Could not delete video');
+      toast.error(reason instanceof Error ? reason.message : 'Could not delete video');
       setOwnerBusy(false);
     }
   }
 
-  if (error && !video) return <div className="page"><p className="form-error">{error}</p></div>;
+  if (loadFailed && !video) {
+    return (
+      <div className="page">
+        <div className="empty-state">
+          <h2>Video unavailable</h2>
+          <p className="muted">It may have been removed, or the link is incorrect.</p>
+          <Link className="btn primary" href="/">Back to home</Link>
+        </div>
+      </div>
+    );
+  }
   if (!video) return <div className="page"><p className="muted">Loading video…</p></div>;
 
   const nextVideo = related[0] || null;
@@ -183,7 +198,6 @@ export default function WatchPage() {
             </div>
           ) : null}
 
-          {error ? <p className="form-error">{error}</p> : null}
         </section>
 
         <Comments videoId={video.id} />

@@ -7,7 +7,7 @@ import { useAuth } from './AuthProvider';
 import { useTheme } from './ThemeProvider';
 
 export function Header() {
-  const { profile, firebaseUser, logout, authError } = useAuth();
+  const { profile, firebaseUser, logout } = useAuth();
   const { theme, toggleTheme } = useTheme();
   const router = useRouter();
   const pathname = usePathname();
@@ -66,10 +66,10 @@ export function Header() {
       <nav className="yt-subnav" aria-label="Main navigation">
         <Link href="/" className={pathname === '/' ? 'active' : ''}>Home</Link>
         <Link href="/upload" className={pathname === '/upload' ? 'active' : ''}>Upload</Link>
+        <Link href="/party" className={pathname.startsWith('/party') ? 'active' : ''}>🎬 Watch party</Link>
         {firebaseUser ? <Link href="/profile?tab=history" className={pathname === '/profile' ? 'active' : ''}>You</Link> : null}
         <Link href="/plans" className={pathname === '/plans' ? 'active' : ''}>Plans</Link>
       </nav>
-      {authError ? <div className="header-error">{authError}</div> : null}
     </header>
   );
 }

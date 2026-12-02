@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useState, type FormEvent } from 'react';
 import { apiFetch, optionalAuthedFetch } from '@/lib/api';
 import { useApi, useAuth } from './AuthProvider';
+import { useToast } from './ToastProvider';
 import { formatRelativeTime } from '@/lib/plans';
 import type { CommentItem } from '@/lib/types';
 
@@ -21,6 +22,7 @@ interface ReactionResponse {
 
 export function Comments({ videoId }: { videoId: string }) {
   const api = useApi();
+  const toast = useToast();
   const { profile, firebaseUser } = useAuth();
   const [comments, setComments] = useState<CommentItem[]>([]);
   const [translationEnabled, setTranslationEnabled] = useState(false);
@@ -30,7 +32,6 @@ export function Comments({ videoId }: { videoId: string }) {
   const [text, setText] = useState('');
   const [language, setLanguage] = useState('en');
   const [locationVisibility, setLocationVisibility] = useState<'off' | 'region' | 'city'>('off');
-  const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
   const [loadingMore, setLoadingMore] = useState(false);
 
@@ -43,10 +44,10 @@ export function Comments({ videoId }: { videoId: string }) {
         setComments((current) => (replace ? data.comments : [...current, ...data.comments]));
         setHasMore(data.comments.length === 20);
       } catch (reason) {
-        setError(reason instanceof Error ? reason.message : 'Could not load comments');
+        toast.error(reason instanceof Error ? reason.message : 'Could not load comments');
       }
     },
-    [firebaseUser?.uid, preferredLanguage, videoId],
+    [firebaseUser?.uid, preferredLanguage, videoId, toast],
   );
 
   useEffect(() => {
@@ -64,11 +65,10 @@ export function Comments({ videoId }: { videoId: string }) {
     event.preventDefault();
     if (!text.trim()) return;
     if (!profile) {
-      setError('Please sign in to comment.');
+      toast.info('Please sign in to comment.');
       return;
     }
     setBusy(true);
-    setError('');
     try {
       const data = await api<{ comment: CommentItem }>(`/videos/${videoId}/comments`, {
         method: 'POST',
@@ -76,8 +76,9 @@ export function Comments({ videoId }: { videoId: string }) {
       });
       setComments((current) => [data.comment, ...current]);
       setText('');
+      toast.success('Comment posted');
     } catch (reason) {
-      setError(reason instanceof Error ? reason.message : 'Could not post comment');
+      toast.error(reason instanceof Error ? reason.message : 'Could not post comment');
     } finally {
       setBusy(false);
     }
@@ -85,7 +86,7 @@ export function Comments({ videoId }: { videoId: string }) {
 
   async function react(id: string, type: 'like' | 'dislike') {
     if (!profile) {
-      setError('Please sign in to react to comments.');
+      toast.info('Please sign in to react to comments.');
       return;
     }
     try {
@@ -94,13 +95,13 @@ export function Comments({ videoId }: { videoId: string }) {
         current.map((comment) => (comment.id === id ? { ...comment, ...data } : comment)),
       );
     } catch (reason) {
-      setError(reason instanceof Error ? reason.message : 'Could not update reaction');
+      toast.error(reason instanceof Error ? reason.message : 'Could not update reaction');
     }
   }
 
   async function report(comment: CommentItem) {
     if (!profile) {
-      setError('Please sign in to report comments.');
+      toast.info('Please sign in to report comments.');
       return;
     }
     const reason = window.prompt(
@@ -121,8 +122,9 @@ export function Comments({ videoId }: { videoId: string }) {
           item.id === comment.id ? { ...item, reported: true, status: 'flagged' } : item,
         ),
       );
+      toast.success('Report submitted for moderation');
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Could not report comment');
+      toast.error(err instanceof Error ? err.message : 'Could not report comment');
     }
   }
 
@@ -176,8 +178,6 @@ export function Comments({ videoId }: { videoId: string }) {
           </div>
         </div>
       </form>
-
-      {error ? <p className="form-error">{error}</p> : null}
 
       <div className="comment-list">
         {comments.length === 0 ? <p className="muted">Be the first to comment.</p> : null}

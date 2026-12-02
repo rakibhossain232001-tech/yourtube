@@ -23,6 +23,7 @@ import {
 } from 'firebase/auth';
 import { getFirebaseAuth, googleProvider, isFirebaseConfigured } from '@/lib/firebase';
 import { ApiClientError, authedFetch, type ApiOptions } from '@/lib/api';
+import { useToast } from './ToastProvider';
 import type { ApiErrorShape, OtpChallenge, User } from '@/lib/types';
 
 interface AuthContextValue {
@@ -80,6 +81,13 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const [loading, setLoading] = useState(true);
   const [otpChallenge, setOtpChallenge] = useState<OtpChallenge | null>(null);
   const [authError, setAuthError] = useState('');
+  const toast = useToast();
+
+  // Surface authentication problems as toasts instead of leaving text stuck in
+  // the header or under a form.
+  useEffect(() => {
+    if (authError) toast.error(authError);
+  }, [authError, toast]);
 
   const refreshProfile = useCallback(async () => {
     try {

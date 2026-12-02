@@ -6,6 +6,7 @@ import { AuthProvider } from '@/components/AuthProvider';
 import { ThemeProvider } from '@/components/ThemeProvider';
 import { Header } from '@/components/Header';
 import { OtpModal } from '@/components/OtpModal';
+import { ToastProvider } from '@/components/ToastProvider';
 
 export const metadata: Metadata = {
   title: 'YourTube',
@@ -29,15 +30,17 @@ export default function RootLayout({ children }: { children: ReactNode }) {
         <script dangerouslySetInnerHTML={{ __html: themeBootstrap }} />
       </head>
       <body>
-        <AuthProvider>
-          <ThemeProvider>
-            <Suspense fallback={<header className="app-header"><div className="header-inner">Loading…</div></header>}>
-              <Header />
-            </Suspense>
-            <OtpModal />
-            <main className="app-main">{children}</main>
-          </ThemeProvider>
-        </AuthProvider>
+        <ToastProvider>
+          <AuthProvider>
+            <ThemeProvider>
+              <Suspense fallback={<header className="app-header"><div className="header-inner">Loading…</div></header>}>
+                <Header />
+              </Suspense>
+              <OtpModal />
+              <main className="app-main">{children}</main>
+            </ThemeProvider>
+          </AuthProvider>
+        </ToastProvider>
       </body>
     </html>
   );

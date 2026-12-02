@@ -4,11 +4,13 @@ import Link from 'next/link';
 import { Suspense, useCallback, useEffect, useState } from 'react';
 import { useSearchParams } from 'next/navigation';
 import { useApi, useAuth } from '@/components/AuthProvider';
+import { useToast } from '@/components/ToastProvider';
 import { FALLBACK_PLANS, formatCount, formatDuration, formatRelativeTime } from '@/lib/plans';
 import type { DownloadItem, Video } from '@/lib/types';
 
 function ProfileContent() {
   const api = useApi();
+  const toast = useToast();
   const searchParams = useSearchParams();
   const tab = (searchParams.get('tab') || 'history') as 'history' | 'liked' | 'downloads' | 'channel';
   const { firebaseUser, loading, profile, refreshProfile } = useAuth();
@@ -16,7 +18,6 @@ function ProfileContent() {
   const [history, setHistory] = useState<Video[]>([]);
   const [liked, setLiked] = useState<Video[]>([]);
   const [myVideos, setMyVideos] = useState<Video[]>([]);
-  const [error, setError] = useState('');
   const [busyAction, setBusyAction] = useState('');
 
   const load = useCallback(async () => {
@@ -36,14 +37,12 @@ function ProfileContent() {
       setLiked(l?.videos || []);
       setMyVideos(mine?.videos || []);
       if (results.some((result) => result.status === 'rejected')) {
-        setError('Some profile data could not be loaded. Please try again.');
-      } else {
-        setError('');
+        toast.warning('Some profile data could not be loaded. Please try again.');
       }
     } catch (reason) {
-      setError(reason instanceof Error ? reason.message : 'Could not load profile data');
+      toast.error(reason instanceof Error ? reason.message : 'Could not load profile data');
     }
-  }, [api, firebaseUser]);
+  }, [api, firebaseUser, toast]);
 
   useEffect(() => {
     void load();
@@ -66,8 +65,9 @@ function ProfileContent() {
     try {
       await api('/users/privacy', { method: 'PATCH', body: { locationVisibility: value } });
       await refreshProfile();
+      toast.success('Comment location preference updated');
     } catch (reason) {
-      setError(reason instanceof Error ? reason.message : 'Could not update privacy setting');
+      toast.error(reason instanceof Error ? reason.message : 'Could not update privacy setting');
     } finally {
       setBusyAction('');
     }
@@ -78,8 +78,9 @@ function ProfileContent() {
     try {
       await api('/users/theme', { method: 'PATCH', body: { mode } });
       await refreshProfile();
+      toast.success('Theme mode updated');
     } catch (reason) {
-      setError(reason instanceof Error ? reason.message : 'Could not update theme mode');
+      toast.error(reason instanceof Error ? reason.message : 'Could not update theme mode');
     } finally {
       setBusyAction('');
     }
@@ -90,8 +91,9 @@ function ProfileContent() {
     try {
       const data = await api<{ download: DownloadItem }>(`/downloads/${id}/refresh`, { method: 'POST' });
       setDownloads((current) => current.map((item) => (item.id === id ? data.download : item)));
+      toast.success('Fresh download link ready');
     } catch (reason) {
-      setError(reason instanceof Error ? reason.message : 'Could not refresh download URL');
+      toast.error(reason instanceof Error ? reason.message : 'Could not refresh download URL');
     } finally {
       setBusyAction('');
     }
@@ -112,8 +114,6 @@ function ProfileContent() {
           </div>
         </div>
       </section>
-
-      {error ? <p className="form-error">{error}</p> : null}
 
       <div className="profile-grid yt-profile-grid">
         <section className="panel">

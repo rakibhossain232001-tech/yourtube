@@ -2,33 +2,39 @@
 
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { useAuth } from './AuthProvider';
+import { useToast } from './ToastProvider';
 
 export function OtpModal() {
   const { otpChallenge, verifyOtp, resendOtp, startFreshOtpChallenge, logout } = useAuth();
+  const toast = useToast();
   const [code, setCode] = useState('');
-  const [error, setError] = useState('');
+  const [exhausted, setExhausted] = useState(false);
   const [busy, setBusy] = useState(false);
   const inputRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
     if (!otpChallenge) return;
     setCode('');
-    setError('');
+    setExhausted(false);
     inputRef.current?.focus();
   }, [otpChallenge?.challengeId]); // eslint-disable-line react-hooks/exhaustive-deps
 
   if (!otpChallenge) return null;
 
-  const exhausted = /exhaust|too many|expired/i.test(error);
+  function reportError(reason: unknown, fallback: string) {
+    const message = reason instanceof Error ? reason.message : fallback;
+    if (/exhaust|too many|expired/i.test(message)) setExhausted(true);
+    toast.error(message);
+  }
 
   async function handleVerify(event: FormEvent) {
     event.preventDefault();
     setBusy(true);
-    setError('');
     try {
       await verifyOtp(code.trim());
+      toast.success('New sign-in verified');
     } catch (reason) {
-      setError(reason instanceof Error ? reason.message : 'Verification failed');
+      reportError(reason, 'Verification failed');
     } finally {
       setBusy(false);
     }
@@ -36,12 +42,12 @@ export function OtpModal() {
 
   async function handleResend() {
     setBusy(true);
-    setError('');
     try {
       await resendOtp();
+      toast.success('A new verification code was sent');
       inputRef.current?.focus();
     } catch (reason) {
-      setError(reason instanceof Error ? reason.message : 'Could not resend OTP');
+      reportError(reason, 'Could not resend OTP');
     } finally {
       setBusy(false);
     }
@@ -49,12 +55,12 @@ export function OtpModal() {
 
   async function handleFreshChallenge() {
     setBusy(true);
-    setError('');
     try {
       await startFreshOtpChallenge();
+      toast.success('Fresh verification code requested');
       inputRef.current?.focus();
     } catch (reason) {
-      setError(reason instanceof Error ? reason.message : 'Could not start a fresh verification');
+      reportError(reason, 'Could not start a fresh verification');
     } finally {
       setBusy(false);
     }
@@ -62,11 +68,11 @@ export function OtpModal() {
 
   async function handleSignOut() {
     setBusy(true);
-    setError('');
     try {
       await logout();
+      toast.info('Signed out');
     } catch (reason) {
-      setError(reason instanceof Error ? reason.message : 'Could not sign out');
+      reportError(reason, 'Could not sign out');
     } finally {
       setBusy(false);
     }
@@ -96,7 +102,6 @@ export function OtpModal() {
               onChange={(event) => setCode(event.target.value.replace(/\D/g, '').slice(0, 6))}
             />
           </label>
-          {error ? <p className="form-error" role="alert">{error}</p> : null}
           <div className="row gap wrap">
             <button className="btn primary" type="submit" disabled={busy || code.length !== 6}>
               {busy ? 'Verifying…' : 'Verify OTP'}
