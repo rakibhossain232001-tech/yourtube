@@ -43,6 +43,7 @@ export function errorHandler(error, _req, res, _next) {
     logger.error('Request failed', {
       code,
       statusCode,
+      message: error?.message,
       stack: env.NODE_ENV === 'production' ? undefined : error?.stack,
     });
     message = env.NODE_ENV === 'production' ? 'Internal server error' : message;
