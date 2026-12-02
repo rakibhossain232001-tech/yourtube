@@ -219,12 +219,18 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   }, [otpChallenge]);
 
   const startFreshOtpChallenge = useCallback(async () => {
-    const data = await authedFetch<{ challenge: OtpChallenge }>('/auth/new-context-challenge', {
-      method: 'POST',
-    });
+    const data = await authedFetch<{ challenge: OtpChallenge | null; trusted?: boolean }>(
+      '/auth/new-context-challenge',
+      { method: 'POST' },
+    );
     setOtpChallenge(data.challenge);
     setAuthError('');
-  }, []);
+    if (!data.challenge) {
+      // Context is already trusted; reload the profile so the app leaves the
+      // "signed in but unverified" state.
+      await refreshProfile();
+    }
+  }, [refreshProfile]);
 
   const value = useMemo<AuthContextValue>(
     () => ({

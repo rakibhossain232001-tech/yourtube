@@ -65,7 +65,6 @@ export const verifyNewContext = asyncHandler(async (req, res) => {
     consumedAt: null,
     expiresAt: { $gt: new Date() },
     'context.deviceHash': context.deviceHash,
-    ipHash: context.ipHash,
   });
   if (!challenge) throw ApiError.notFound('Verification request not found for this device');
 
@@ -86,7 +85,6 @@ export const resendNewContextOtp = asyncHandler(async (req, res) => {
     consumedAt: null,
     expiresAt: { $gt: new Date() },
     'context.deviceHash': context.deviceHash,
-    ipHash: context.ipHash,
   });
   if (!challenge) throw ApiError.notFound('Active verification request not found for this device');
 

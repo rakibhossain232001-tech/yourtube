@@ -13,9 +13,11 @@ import {
 
 const router = Router();
 
-router.get('/me', authenticate, getMe);
+// /me runs the trusted-context check so a sign-in from a new device or city
+// raises the OTP challenge immediately instead of waiting for a protected action.
+router.get('/me', authenticate, requireTrustedContext, getMe);
 router.post('/verify-otp', authenticate, authLimiter, validate(verifyOtpSchema), verifyNewContext);
 router.post('/resend-otp', authenticate, otpLimiter, validate(resendOtpSchema), resendNewContextOtp);
-router.post('/new-context-challenge', authenticate, otpLimiter, requireTrustedContext, startNewContextChallenge);
+router.post('/new-context-challenge', authenticate, otpLimiter, startNewContextChallenge);
 
 export default router;

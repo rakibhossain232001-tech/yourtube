@@ -56,8 +56,9 @@ async function deliverOtp({ user, code, channel, context }) {
 }
 
 export async function createOrReuseChallenge({ user, context, ipHash }) {
-  // A challenge belongs to the context that requested it; reusing one from a
-  // different device/IP would either lock out the real user or trust the wrong context.
+  // A challenge belongs to the device that requested it. IP is recorded for
+  // auditing but not required to match, because mobile networks and VPNs change
+  // the address between sending and entering the code.
   const active = await OtpChallenge.findOne({
     userId: user._id,
     consumedAt: null,
@@ -65,7 +66,6 @@ export async function createOrReuseChallenge({ user, context, ipHash }) {
     attempts: { $lt: MAX_ATTEMPTS },
     resendCount: { $lt: MAX_RESENDS },
     'context.deviceHash': context.deviceHash,
-    ipHash,
   }).sort({ createdAt: -1 });
 
   if (active) return { challenge: active, created: false };
