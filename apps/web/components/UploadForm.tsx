@@ -91,7 +91,11 @@ export function UploadForm() {
         body: formData,
       });
       if (!uploadResponse.ok) {
-        throw new Error('Cloudinary upload failed. Please try again with a supported video file.');
+        const detail = await uploadResponse.json().catch(() => null);
+        throw new Error(
+          detail?.error?.message ||
+            `Cloudinary upload failed (${uploadResponse.status}). Check the file type/size and your Cloudinary plan limits.`,
+        );
       }
 
       setProgressMessage('Publishing video metadata…');
