@@ -2,7 +2,7 @@ import { asyncHandler } from '../utils/asyncHandler.js';
 import { ApiError } from '../utils/apiError.js';
 import { success } from '../utils/apiResponse.js';
 import { serializeUser } from '../utils/serialize.js';
-import { resolveLoginContext } from '../services/location.service.js';
+import { isNewLocation, resolveLoginContext } from '../services/location.service.js';
 import OtpChallenge from '../models/OtpChallenge.js';
 import {
   createOrReuseChallenge,
@@ -30,8 +30,13 @@ export const getMe = asyncHandler(async (req, res) => {
 });
 
 export const startNewContextChallenge = asyncHandler(async (req, res) => {
-  const context = await resolveLoginContext(req, req.user);
+  const context = req.loginContext || (await resolveLoginContext(req, req.user));
   req.loginContext = context;
+
+  // If the context became trusted (e.g. first sign-in baseline), no OTP is needed.
+  if (!isNewLocation(req.user, context)) {
+    return success(res, { challenge: null, trusted: true }, 'Context is trusted');
+  }
 
   // A fresh request deliberately invalidates older challenges so exhausted or
   // expired codes cannot accumulate as valid alternatives.
@@ -46,7 +51,7 @@ export const startNewContextChallenge = asyncHandler(async (req, res) => {
     ipHash: context.ipHash,
   });
 
-  return success(res, { challenge: publicChallenge(challenge) }, 'A fresh OTP has been sent');
+  return success(res, { challenge: publicChallenge(challenge), trusted: false }, 'A fresh OTP has been sent');
 });
 
 export const verifyNewContext = asyncHandler(async (req, res) => {
