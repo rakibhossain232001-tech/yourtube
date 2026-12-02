@@ -13,7 +13,6 @@ interface UploadSignature {
   cloudName: string;
   apiKey: string;
   timestamp: number;
-  folder: string;
   publicId: string;
   signature: string;
   fileName: string;
@@ -82,7 +81,6 @@ export function UploadForm() {
       formData.append('file', file);
       formData.append('api_key', signature.apiKey);
       formData.append('timestamp', String(signature.timestamp));
-      formData.append('folder', signature.folder);
       formData.append('public_id', signature.publicId);
       formData.append('signature', signature.signature);
 

@@ -48,7 +48,7 @@ export const createUploadSignature = asyncHandler(async (req, res) => {
   const folder = env.CLOUDINARY_VIDEO_FOLDER.replace(/\/$/, '');
   const publicId = `${folder}/${Date.now()}-${crypto.randomUUID()}-${slugify(fileName)}`;
 
-  const paramsToSign = { timestamp, folder, public_id: publicId };
+  const paramsToSign = { timestamp, public_id: publicId };
   const signature = cloudinary.utils.api_sign_request(paramsToSign, env.CLOUDINARY_API_SECRET);
   const uploadTicket = hmac(
     JSON.stringify({
@@ -68,7 +68,6 @@ export const createUploadSignature = asyncHandler(async (req, res) => {
       cloudName: env.CLOUDINARY_CLOUD_NAME,
       apiKey: env.CLOUDINARY_API_KEY,
       timestamp,
-      folder,
       publicId,
       signature,
       fileName,
