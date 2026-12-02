@@ -20,7 +20,7 @@ const contentSecurityPolicy = [
   "frame-ancestors 'none'",
   "script-src 'self' 'unsafe-inline' https://checkout.razorpay.com https://www.gstatic.com https://apis.google.com",
   "style-src 'self' 'unsafe-inline' https://checkout.razorpay.com",
-  "img-src 'self' data: blob: https://res.cloudinary.com https://*.googleusercontent.com",
+  "img-src 'self' data: blob: https://res.cloudinary.com https://*.googleusercontent.com https://*.razorpay.com",
   "media-src 'self' blob: https://res.cloudinary.com",
   "font-src 'self' data: https://fonts.gstatic.com",
   [
@@ -32,8 +32,12 @@ const contentSecurityPolicy = [
     'https://*.googleapis.com',
     'https://*.gstatic.com',
     'https://checkout.razorpay.com',
+    'https://api.razorpay.com',
+    'https://lumberjack.razorpay.com',
+    'https://api.cloudinary.com',
+    'https://res.cloudinary.com',
   ].join(' '),
-  "frame-src 'self' https://checkout.razorpay.com https://*.firebaseapp.com https://accounts.google.com",
+  "frame-src 'self' https://checkout.razorpay.com https://api.razorpay.com https://*.firebaseapp.com https://accounts.google.com",
 ].join('; ');
 
 /** @type {import('next').NextConfig} */
