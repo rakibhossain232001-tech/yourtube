@@ -9,6 +9,21 @@ function mapToObject(value) {
   return value;
 }
 
+// Cloudinary derives thumbnails from video assets through a URL transformation.
+// Without an image extension Cloudinary returns the original video, so `<img>`
+// gets `video/mp4` and shows nothing. Always request a JPEG.
+export function thumbnailImageUrl(value) {
+  const url = typeof value === 'string' ? value.trim() : '';
+  if (!/^https?:\/\/res\.cloudinary\.com\//i.test(url)) return url;
+
+  const queryIndex = url.indexOf('?');
+  const base = queryIndex === -1 ? url : url.slice(0, queryIndex);
+  const query = queryIndex === -1 ? '' : url.slice(queryIndex);
+
+  if (/\.(jpe?g|png|webp|gif|avif)$/i.test(base)) return url;
+  return `${base}.jpg${query}`;
+}
+
 export function serializeUser(user) {
   if (!user) return null;
   const usage = mapToObject(user.downloadUsage);
@@ -50,7 +65,7 @@ export function serializeVideo(video, viewer) {
     id: video._id?.toString(),
     title: video.title,
     description: video.description,
-    thumbnailUrl: video.thumbnailUrl,
+    thumbnailUrl: thumbnailImageUrl(video.thumbnailUrl),
     canAccess,
     secureUrl: canAccess ? video.secureUrl : '',
     durationSeconds: video.durationSeconds,
@@ -118,7 +133,7 @@ export function serializeDownload(download) {
     id: download._id?.toString(),
     videoId: download.videoId?.toString(),
     title: download.videoSnapshot?.title || 'Untitled video',
-    thumbnailUrl: download.videoSnapshot?.thumbnailUrl || '',
+    thumbnailUrl: thumbnailImageUrl(download.videoSnapshot?.thumbnailUrl),
     durationSeconds: download.videoSnapshot?.durationSeconds || 0,
     format: download.videoSnapshot?.format || '',
     istDate: download.istDate,

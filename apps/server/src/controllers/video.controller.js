@@ -152,6 +152,7 @@ export const saveVideo = asyncHandler(async (req, res) => {
     thumbnailUrl: resource.thumbnail_url || cloudinary.url(publicId, {
       resource_type: 'video',
       secure: true,
+      format: 'jpg',
       transformation: [{ start_offset: '2%' }],
     }),
     durationSeconds: Math.round(resource.duration || durationSeconds || 0),

@@ -6,7 +6,7 @@ import { hmac, safeHexEqual } from '../src/utils/privacy.js';
 import { canAccessVideo, effectivePlanId, planRank } from '../src/services/plan.service.js';
 import { analyzeComment } from '../src/services/commentModeration.service.js';
 import { isNewLocation } from '../src/services/location.service.js';
-import { serializeVideo } from '../src/utils/serialize.js';
+import { serializeVideo, thumbnailImageUrl } from '../src/utils/serialize.js';
 import { v2 as cloudinary } from 'cloudinary';
 
 test('IST theme rule: light only 10:00-11:59, noon onward dark', () => {
@@ -37,6 +37,18 @@ test('Cloudinary SDK signs upload params with api_sign_request', () => {
     'unit-test-api-secret',
   );
   assert.match(signature, /^[a-f0-9]{40}$/);
+});
+
+test('Cloudinary thumbnails always request an image extension', () => {
+  const bare = 'https://res.cloudinary.com/ba6vrrtk/video/upload/so_2p/v1/yourtube/videos/a';
+  assert.equal(thumbnailImageUrl(bare), `${bare}.jpg`);
+  assert.equal(thumbnailImageUrl(`${bare}?_a=ABC`), `${bare}.jpg?_a=ABC`);
+  assert.equal(
+    thumbnailImageUrl('https://res.cloudinary.com/ba6vrrtk/video/upload/so_2p/v1/yourtube/videos/a.jpg'),
+    'https://res.cloudinary.com/ba6vrrtk/video/upload/so_2p/v1/yourtube/videos/a.jpg',
+  );
+  assert.equal(thumbnailImageUrl(''), '');
+  assert.equal(thumbnailImageUrl(undefined), '');
 });
 
 test('plan rank and expiry handling', () => {
