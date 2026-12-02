@@ -58,13 +58,13 @@ async function deliverOtp({ user, code, channel, context }) {
 export async function createOrReuseChallenge({ user, context, ipHash }) {
   // A challenge belongs to the device that requested it. IP is recorded for
   // auditing but not required to match, because mobile networks and VPNs change
-  // the address between sending and entering the code.
+  // the address between sending and entering the code. Existing unexpired
+  // challenges are reused even after attempts/resends are exhausted so simply
+  // reloading the page cannot trigger a flood of new emails.
   const active = await OtpChallenge.findOne({
     userId: user._id,
     consumedAt: null,
     expiresAt: { $gt: new Date() },
-    attempts: { $lt: MAX_ATTEMPTS },
-    resendCount: { $lt: MAX_RESENDS },
     'context.deviceHash': context.deviceHash,
   }).sort({ createdAt: -1 });
 

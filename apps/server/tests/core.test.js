@@ -5,6 +5,7 @@ import { formatIstDateTime, istDateKey, themeForIstLogin } from '../src/utils/ti
 import { hmac, safeHexEqual } from '../src/utils/privacy.js';
 import { canAccessVideo, effectivePlanId, planRank } from '../src/services/plan.service.js';
 import { analyzeComment } from '../src/services/commentModeration.service.js';
+import { isNewLocation } from '../src/services/location.service.js';
 import { serializeVideo } from '../src/utils/serialize.js';
 
 test('IST theme rule: light only 10:00-11:59, noon onward dark', () => {
@@ -61,6 +62,31 @@ test('serializer never leaks premium URLs to anonymous viewers', () => {
 
   const paidViewer = serializeVideo(video, { _id: 'viewer-1', plan: 'gold' });
   assert.equal(paidViewer.secureUrl, 'https://cdn.example/secret-video');
+});
+
+test('new device or known new city requires OTP', () => {
+  const trusted = {
+    trustedDevices: ['device-a'],
+    trustedCities: ['Kolkata'],
+    trustedStates: ['West Bengal'],
+  };
+
+  assert.equal(
+    isNewLocation(trusted, { city: 'Kolkata', state: 'West Bengal', deviceHash: 'device-a' }),
+    false,
+  );
+  assert.equal(
+    isNewLocation(trusted, { city: 'Unknown', state: 'Unknown', deviceHash: 'device-a' }),
+    false,
+  );
+  assert.equal(
+    isNewLocation(trusted, { city: 'Unknown', state: 'Unknown', deviceHash: 'device-b' }),
+    true,
+  );
+  assert.equal(
+    isNewLocation(trusted, { city: 'Delhi', state: 'Delhi', deviceHash: 'device-a' }),
+    true,
+  );
 });
 
 test('moderation does not hard-block ordinary non-Latin comments', () => {
